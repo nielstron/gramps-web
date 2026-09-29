@@ -3,6 +3,7 @@ import {FamilyGraph} from '../../src/charts/model/FamilyGraph.js'
 import {
   layoutRelationships,
   relationshipDot,
+  relationshipLayoutDefaults,
   relationshipModel,
 } from '../../src/charts/layout/relationshipLayout.js'
 
@@ -52,19 +53,19 @@ const graph = new FamilyGraph(people)
 
 describe('relationshipModel', () => {
   const model = relationshipModel(graph)
-  const cluster = key => model.clusters.find(c => c.key === key)
+  const modeledFamily = key => model.families.find(family => family.key === key)
 
-  it('gives each family a cluster with its known partners', () => {
-    expect(cluster('fRS').members).toEqual(['R', 'S'])
-    expect(cluster('fFM').members).toEqual(['F', 'M'])
-    expect(cluster('fA').members).toEqual(['A1', 'A2'])
-    expect(cluster('fTV').members).toEqual(['V', 'T'])
-    expect(cluster('p_X').members).toEqual(['X'])
+  it('records each family with its known partners', () => {
+    expect(modeledFamily('fRS').parents).toEqual(['R', 'S'])
+    expect(modeledFamily('fFM').parents).toEqual(['F', 'M'])
+    expect(modeledFamily('fA').parents).toEqual(['A1', 'A2'])
+    expect(modeledFamily('fTV').parents).toEqual(['V', 'T'])
   })
 
-  it('puts a person in one cluster per family', () => {
-    expect([...model.clustersOfPerson.get('R')]).toEqual(['fRS', 'fRT'])
-    expect([...model.clustersOfPerson.get('T')]).toEqual(['fRT', 'fTV'])
+  it('records each person once independent of their families', () => {
+    expect(model.people).toEqual(people.map(person => person.handle))
+    expect(model.people.filter(handle => handle === 'R')).toHaveLength(1)
+    expect(model.people.filter(handle => handle === 'T')).toHaveLength(1)
   })
 
   it('links children from all parent families with their relation', () => {
@@ -99,36 +100,24 @@ describe('relationshipModel', () => {
     })
   })
 
-  it('gives a placeholder parent to people without known parents in several families', () => {
-    expect(cluster('p_fakeparentT')).toMatchObject({
-      members: ['fakeparentT'],
-      placeholder: true,
-    })
-    expect(model.edges.filter(edge => edge.kind === 'placeholder')).toEqual([
-      {
-        familyKey: 'p_fakeparentT',
-        fromPerson: 'fakeparentT',
-        toPerson: 'T',
-        kind: 'placeholder',
-      },
-    ])
-    expect(cluster('p_fakeparentS')).toBeUndefined()
+  it('does not need placeholder parents for people in several families', () => {
+    expect(model.edges.some(edge => edge.kind === 'placeholder')).toBe(false)
   })
 })
 
 describe('relationshipDot', () => {
-  it('links a child to each of its nodes', () => {
+  it('links a family to the single node of its child', () => {
     const dot = relationshipDot(relationshipModel(graph))
-    expect(dot).toContain('"node_fFM" -> "node_fRSxR"')
-    expect(dot).toContain('"node_fFM" -> "node_fRTxR"')
+    expect(dot).toContain('"family_fFM" -> "person_R"')
+    expect(dot.match(/"family_fFM" -> "person_R"/g)).toHaveLength(1)
   })
 })
 
 describe('layoutRelationships', () => {
-  it('places the first node of the root person at the origin', async () => {
+  it('places the root person at the origin', async () => {
     const layout = await layoutRelationships(graph, 'R')
     expect(layout.root).toMatchObject({kind: 'person', handle: 'R', x: 0, y: 0})
-    expect(layout.root.key).toBe('fRS:R')
+    expect(layout.root.key).toBe('person:R')
     expect(layout.root.person).toBe(graph.person('R'))
   })
 
@@ -147,31 +136,47 @@ describe('layoutRelationships', () => {
     })
   })
 
-  it('returns person, family and placeholder nodes', async () => {
+  it('returns each person exactly once even across several families', async () => {
     const layout = await layoutRelationships(graph, 'R')
     const kinds = kind => layout.nodes.filter(node => node.kind === kind)
-    expect(kinds('person').filter(node => node.handle === 'R')).toHaveLength(2)
+    expect(kinds('person').filter(node => node.handle === 'R')).toHaveLength(1)
     expect(kinds('family').map(node => node.key)).toContain('family:fA')
-    expect(kinds('placeholder').map(node => node.key)).toEqual([
-      'placeholder:fakeparentT',
-    ])
+    expect(kinds('placeholder')).toEqual([])
     expect(kinds('person').find(node => node.handle === 'X')).toBeDefined()
   })
 
   it('draws parents above their children', async () => {
     const layout = await layoutRelationships(graph, 'R')
     const node = key => layout.nodes.find(n => n.key === key)
-    expect(node('fFM:F').y).toBeLessThan(node('fRS:R').y)
-    expect(node('fRS:R').y).toBeLessThan(node('p_K:K').y)
+    expect(node('person:F').y).toBeLessThan(node('person:R').y)
+    expect(node('person:R').y).toBeLessThan(node('person:K').y)
   })
 
   it('links children with their relation', async () => {
     const layout = await layoutRelationships(graph, 'R')
     const adopted = layout.links.filter(link => link.relation === 'Adopted')
     expect(adopted.map(link => [link.source.key, link.target.key])).toEqual([
-      ['family:fA', 'fRS:R'],
-      ['family:fA', 'fRT:R'],
+      ['family:fA', 'person:R'],
     ])
+  })
+
+  it('draws a separate partnership below the cards for every family', async () => {
+    const layout = await layoutRelationships(graph, 'R')
+    const node = key => layout.nodes.find(item => item.key === key)
+    const partnerLinks = familyKey =>
+      layout.links.filter(
+        link => link.kind === 'partner' && link.target.key === familyKey
+      )
+    expect(partnerLinks('family:fRS')).toHaveLength(2)
+    expect(partnerLinks('family:fRT')).toHaveLength(2)
+    expect(partnerLinks('family:fTV')).toHaveLength(2)
+    expect(node('family:fTV').y).toBeGreaterThan(
+      Math.max(node('person:T').y, node('person:V').y) +
+        relationshipLayoutDefaults.boxHeight / 2
+    )
+    expect(node('family:fTV').x).toBeCloseTo(
+      (node('person:T').x + node('person:V').x) / 2
+    )
   })
 
   it('returns the route of each link from its source down to its target', async () => {

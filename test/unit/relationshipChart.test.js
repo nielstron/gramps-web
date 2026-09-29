@@ -79,20 +79,19 @@ describe('RelationshipChart', () => {
     chart.update(await layoutRelationships(graph, 'R'), size)
     const people = [...chart.node.querySelectorAll('.node.person')]
     expect(people.map(node => node.__data__.key).sort()).toEqual([
-      'fA:A1',
-      'fA:A2',
-      'fFM:F',
-      'fFM:M',
-      'fRS:R',
-      'fRS:S',
-      'fRT:R',
-      'fRT:T',
-      'p_K:K',
-      'p_L:L',
+      'person:A1',
+      'person:A2',
+      'person:F',
+      'person:K',
+      'person:L',
+      'person:M',
+      'person:R',
+      'person:S',
+      'person:T',
     ])
     expect(
       people.filter(node => node.style.filter).map(node => node.__data__.key)
-    ).toEqual(['fRS:R', 'fRT:R'])
+    ).toEqual(['person:R'])
     expect(people.every(node => node.querySelector('text'))).toBe(true)
   })
 
@@ -102,10 +101,7 @@ describe('RelationshipChart', () => {
     const dashed = [...chart.node.querySelectorAll('path.link')].filter(path =>
       path.getAttribute('stroke-dasharray')
     )
-    expect(dashed.map(path => path.__data__.source.key)).toEqual([
-      'family:fA',
-      'family:fA',
-    ])
+    expect(dashed.map(path => path.__data__.source.key)).toEqual(['family:fA'])
   })
 
   it('starts the links of a family at its marker', async () => {
@@ -113,33 +109,38 @@ describe('RelationshipChart', () => {
     chart.update(await layoutRelationships(graph, 'R'), size)
     const marker = nodeWithKey(chart, 'family:fRT')
     const [x, y] = translateOf(marker)
-    const ring = marker.querySelector('circle.married')
-    const [cx, cy] = ['cx', 'cy'].map(name => Number(ring.getAttribute(name)))
     const link = [...chart.node.querySelectorAll('path.link')].find(
       path => path.__data__.source.key === 'family:fRT'
     )
     const [, startX, startY] = /^M([^,]+),([^C]+)/.exec(link.getAttribute('d'))
-    expectClose([Number(startX), Number(startY)], [x + cx, y + cy])
+    expectClose([Number(startX), Number(startY)], [x, y])
   })
 
-  it('centres the family marker in the gap between the partner cards', async () => {
+  it('centres the family marker horizontally between its unique partner cards', async () => {
     const chart = new RelationshipChart()
     chart.update(await layoutRelationships(graph, 'R'), size)
-    // The visible edges of a card are its colour stripe and its box
-    const edges = key => {
-      const node = nodeWithKey(chart, key)
-      const [x] = translateOf(node)
-      const [stripe, box] = node.querySelectorAll('.person-card > rect')
-      return [
-        x + Number(stripe.getAttribute('x')),
-        x + Number(box.getAttribute('x')) + Number(box.getAttribute('width')),
-      ]
-    }
-    const [, leftEnd] = edges('fRT:R')
-    const [rightStart] = edges('fRT:T')
+    const [rootX] = translateOf(nodeWithKey(chart, 'person:R'))
+    const [partnerX] = translateOf(nodeWithKey(chart, 'person:T'))
     const marker = nodeWithKey(chart, 'family:fRT')
-    const cx = Number(marker.querySelector('circle.married').getAttribute('cx'))
-    expect(translateOf(marker)[0] + cx).toBeCloseTo((leftEnd + rightStart) / 2)
+    expect(translateOf(marker)[0]).toBeCloseTo((rootX + partnerX) / 2)
+  })
+
+  it('routes every partnership below the person cards', async () => {
+    const chart = new RelationshipChart()
+    chart.update(await layoutRelationships(graph, 'R'), size)
+    const paths = [...chart.node.querySelectorAll('path.link')].filter(
+      path => path.__data__.kind === 'partner'
+    )
+    expect(paths).toHaveLength(8)
+    for (const path of paths) {
+      const {source, target} = path.__data__
+      const [, startY, endY] = /^M[^,]+,([^C]+)C.*,[^,]+,([^,]+)$/.exec(
+        path.getAttribute('d')
+      )
+      expect(Number(startY)).toBeCloseTo(source.y + 45)
+      expect(Number(endY)).toBeCloseTo(target.y)
+      expect(target.y).toBeGreaterThan(source.y + 45)
+    }
   })
 
   it('marks married couples', async () => {
@@ -155,41 +156,41 @@ describe('RelationshipChart', () => {
     const chart = new RelationshipChart()
     const layout = await layoutRelationships(graph, 'R')
     chart.update(layout, size)
-    const node = nodeWithKey(chart, 'fRT:T')
+    const node = nodeWithKey(chart, 'person:T')
     const text = node.querySelector('text')
     chart.update(layout, {...size, bboxWidth: 2000})
-    expect(nodeWithKey(chart, 'fRT:T')).toBe(node)
+    expect(nodeWithKey(chart, 'person:T')).toBe(node)
     expect(node.querySelector('text')).toBe(text)
   })
 
   it('keeps the clicked node of a person with several families in place', async () => {
     const chart = new RelationshipChart()
     chart.update(await layoutRelationships(graph, 'F'), size)
-    const before = viewPosition(chart, 'fRT:R')
-    click(nodeWithKey(chart, 'fRT:R'))
+    const before = viewPosition(chart, 'person:R')
+    click(nodeWithKey(chart, 'person:R'))
     chart.update(await layoutRelationships(graph, 'R'), size)
-    expectClose(viewPosition(chart, 'fRT:R'), before)
+    expectClose(viewPosition(chart, 'person:R'), before)
   })
 
   it('keeps the first visible node of a new root person in place', async () => {
     const chart = new RelationshipChart()
     chart.update(await layoutRelationships(graph, 'F'), size)
-    const before = viewPosition(chart, 'fRS:R')
+    const before = viewPosition(chart, 'person:R')
     chart.update(await layoutRelationships(graph, 'R'), size)
-    expectClose(viewPosition(chart, 'fRS:R'), before)
+    expectClose(viewPosition(chart, 'person:R'), before)
   })
 
   it('keeps the root person in place when new data puts them in a family', async () => {
     const chart = new RelationshipChart()
-    // Without S, T and their children, R is not drawn in any couple
     const withoutPartners = new FamilyGraph(
       graph.people().filter(p => !['S', 'T', 'K', 'L'].includes(p.handle))
     )
     chart.update(await layoutRelationships(withoutPartners, 'R'), size)
-    const before = viewPosition(chart, 'p_R:R')
+    const root = nodeWithKey(chart, 'person:R')
+    const before = viewPosition(chart, 'person:R')
     chart.update(await layoutRelationships(graph, 'R'), size)
-    expect(nodeWithKey(chart, 'p_R:R')).toBeUndefined()
-    expectClose(viewPosition(chart, 'fRS:R'), before)
+    expect(nodeWithKey(chart, 'person:R')).toBe(root)
+    expectClose(viewPosition(chart, 'person:R'), before)
   })
 
   it('fits the whole chart into the view when asked', async () => {
@@ -212,7 +213,7 @@ describe('RelationshipChart', () => {
       ...size,
       interactive: false,
     })
-    const root = nodeWithKey(chart, 'fRS:R')
+    const root = nodeWithKey(chart, 'person:R')
     expect(root.style.filter).toBe('')
     const selected = []
     root.addEventListener('pedigree:person-selected', e =>
