@@ -75,14 +75,9 @@ export class RelationshipChart extends ChartCanvas {
   }
 
   linkEnds({source, points}) {
-    if (source.kind === 'person' && points.length > 0) {
-      return [[source.x, source.y + boxHeight / 2], points[points.length - 1]]
-    }
     return [
       source.kind === 'family'
-        ? source.markerAtNode
-          ? [source.x, source.y]
-          : [source.x + markerPosition[0], source.y + markerPosition[1]]
+        ? [source.x + markerPosition[0], source.y + markerPosition[1]]
         : points[0],
       points[points.length - 1],
     ]
@@ -104,11 +99,6 @@ export class RelationshipChart extends ChartCanvas {
     const markers = nodes
       .filter(node => node.kind === 'family')
       .select('.family-marker')
-      .attr('transform', node =>
-        node.markerAtNode
-          ? `translate(${-markerPosition[0]},${-markerPosition[1]})`
-          : null
-      )
     markers.selectChildren().remove()
     appendFamilyMarker(markers, {boxHeight, palette})
   }
