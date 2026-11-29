@@ -681,5 +681,18 @@
   "Changes applied": "Changes applied",
   "These changes can no longer be applied.": "These changes can no longer be applied.",
   "Attach images": "Attach images",
-  "Media files are imported separately, under %s.": "Media files are imported separately, under %s."
+  "Media files are imported separately, under %s.": "Media files are imported separately, under %s.",
+  "Create invite link": "Create invite link",
+  "Invitation links": "Invitation links",
+  "Joined": "Joined",
+  "Used up": "Used up",
+  "Valid until %s": "Valid until %s",
+  "Revoke link": "Revoke link",
+  "Invitation link revoked": "Invitation link revoked",
+  "Create link": "Create link",
+  "Number of people who can join": "Number of people who can join",
+  "Valid for (days)": "Valid for (days)",
+  "Share this link. Whoever opens it enters their e-mail address and receives a personal invitation there.": "Share this link. Whoever opens it enters their e-mail address and receives a personal invitation there.",
+  "Copy the link now. For security, it cannot be shown again.": "Copy the link now. For security, it cannot be shown again.",
+  "Anyone who opens the link enters their e-mail address and receives a personal invitation there. Links can be forwarded, so they cannot grant owner rights.": "Anyone who opens the link enters their e-mail address and receives a personal invitation there. Links can be forwarded, so they cannot grant owner rights."
 }

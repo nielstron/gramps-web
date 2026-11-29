@@ -43,6 +43,7 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
       userData: {type: Array},
       dbInfo: {type: Object},
       invitations: {type: Array},
+      inviteLinks: {type: Array},
       _actionBusy: {type: Boolean},
       _invitationError: {type: String},
     }
@@ -53,6 +54,7 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
     this.userData = []
     this.dbInfo = {}
     this.invitations = []
+    this.inviteLinks = []
     this._actionBusy = false
     this._invitationError = ''
   }
@@ -86,6 +88,7 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
         .appState="${this.appState}"
         .data="${this.userData}"
         .invitations="${this.invitations}"
+        .inviteLinks="${this.inviteLinks}"
         .busy="${this._actionBusy}"
         .invitationError="${this._invitationError}"
         ?ismulti="${!!this.dbInfo?.server?.multi_tree}"
@@ -95,6 +98,8 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
         @user:reset-password="${this._handlePasswordReset}"
         @user:resend-invitation="${this._handleResendInvitation}"
         @user:revoke-invitation="${this._handleRevokeInvitation}"
+        @user:create-invite-link="${this._handleCreateInviteLink}"
+        @user:revoke-invite-link="${this._handleRevokeInviteLink}"
         @user:deleted="${this._handleUserDeleted}"
         @user:added-multiple="${this._handleUsersAdded}"
       >
@@ -105,6 +110,7 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
   firstUpdated() {
     this._fetchUserData()
     this._fetchInvitations()
+    this._fetchInviteLinks()
   }
 
   // users can be added elsewhere, e.g. by restoring a backup
@@ -194,6 +200,49 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
       )
     )
       await this._fetchInvitations()
+  }
+
+  async _handleCreateInviteLink(e) {
+    this._invitationError = ''
+    if (this._actionBusy) return
+    this._actionBusy = true
+    try {
+      const result = await this.appState.apiPost(
+        '/api/users/-/invite-links/',
+        e.detail,
+        {dbChanged: false}
+      )
+      if ('error' in result) {
+        this._invitationError = result.error
+        return
+      }
+      // The secret link is only returned once, when it is created.
+      this.shadowRoot.querySelector('grampsjs-users').createdInviteLink =
+        result.data
+    } finally {
+      this._actionBusy = false
+    }
+    await this._fetchInviteLinks()
+  }
+
+  async _handleRevokeInviteLink(e) {
+    if (
+      await this._userAction(
+        () =>
+          this.appState.apiDelete(`/api/users/-/invite-links/${e.detail}/`, {
+            dbChanged: false,
+          }),
+        'Invitation link revoked'
+      )
+    )
+      await this._fetchInviteLinks()
+  }
+
+  async _fetchInviteLinks() {
+    const result = await this.appState.apiGet('/api/users/-/invite-links/')
+    if ('error' in result)
+      fireEvent(this, 'grampsjs:error', {message: result.error})
+    else this.inviteLinks = result.data
   }
 
   async _userAction(action, message, invitation = false) {

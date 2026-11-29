@@ -15,6 +15,8 @@ import {
   mdiDeleteForever,
   mdiDownload,
   mdiFilterOff,
+  mdiLinkOff,
+  mdiLinkPlus,
   mdiLockReset,
   mdiEmailArrowRight,
   mdiPencil,
@@ -25,6 +27,7 @@ import {userRoles} from './GrampsjsFormUser.js'
 import {fireEvent} from '../util.js'
 
 import './GrampsjsTooltip.js'
+import './GrampsjsShareUrl.js'
 import './GrampsjsIcon.js'
 import './GrampsjsHelpButton.js'
 
@@ -87,6 +90,19 @@ export class GrampsjsUsers extends GrampsjsTableBase {
         .invite-fields md-filled-select {
           width: 100%;
         }
+        .invite-link {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+        }
+        .invite-link .url {
+          border-radius: 5px;
+          border: 1px solid var(--grampsjs-body-font-color-15);
+          font-size: 13px;
+          padding: 6px;
+          word-break: break-all;
+          user-select: all;
+        }
         .invite-error {
           color: var(--grampsjs-alert-error-font-color);
         }
@@ -109,6 +125,8 @@ export class GrampsjsUsers extends GrampsjsTableBase {
       _filterText: {type: String},
       _filterRole: {type: String},
       invitations: {type: Array},
+      inviteLinks: {type: Array},
+      createdInviteLink: {type: Object},
       busy: {type: Boolean},
       invitationError: {type: String},
       _manualUser: {type: Boolean},
@@ -125,6 +143,8 @@ export class GrampsjsUsers extends GrampsjsTableBase {
     this._filterText = ''
     this._filterRole = ALL_ROLES
     this.invitations = []
+    this.inviteLinks = []
+    this.createdInviteLink = null
     this.busy = false
     this.invitationError = ''
     this._manualUser = false
@@ -223,9 +243,11 @@ export class GrampsjsUsers extends GrampsjsTableBase {
           `
         )}
       </table>
-      ${this._renderInvitations()}
+      ${this._renderInvitations()} ${this._renderInviteLinks()}
       ${this.dialogContent === 'invite'
         ? this._addUserDialog()
+        : this.dialogContent === 'invite-link'
+        ? this._inviteLinkDialog()
         : this.dialogContent}
     `
   }
@@ -347,6 +369,57 @@ export class GrampsjsUsers extends GrampsjsTableBase {
       </table>`
   }
 
+  _renderInviteLinks() {
+    if (!this.inviteLinks.length) return ''
+    return html` <h3>${this._('Invitation links')}</h3>
+      <table>
+        <tr>
+          <th>${this._('Role')}</th>
+          <th>${this._('Joined')}</th>
+          <th>${this._('Status')}</th>
+          <th></th>
+        </tr>
+        ${this.inviteLinks.map(
+          (link, index) => html`
+            <tr>
+              <td>${this._(userRoles[link.role])}</td>
+              <td>${link.uses} / ${link.max_uses}</td>
+              <td>${this._inviteLinkStatus(link)}</td>
+              <td class="user-actions">
+                <md-icon-button
+                  aria-label="${this._('Revoke link')}"
+                  id="revoke-link-${index}"
+                  ?disabled="${this.busy}"
+                  @click="${() =>
+                    fireEvent(this, 'user:revoke-invite-link', link.id)}"
+                >
+                  <grampsjs-icon
+                    path="${mdiLinkOff}"
+                    height="20"
+                    width="20"
+                    color="var(--grampsjs-alert-error-font-color)"
+                  ></grampsjs-icon>
+                </md-icon-button>
+                <grampsjs-tooltip for="revoke-link-${index}"
+                  >${this._('Revoke link')}</grampsjs-tooltip
+                >
+              </td>
+            </tr>
+          `
+        )}
+      </table>`
+  }
+
+  _inviteLinkStatus(link) {
+    const expires = new Date(link.expires_at)
+    if (expires <= new Date()) return this._('Expired')
+    if (link.uses >= link.max_uses) return this._('Used up')
+    return this._(
+      'Valid until %s',
+      expires.toLocaleDateString(this.appState?.i18n?.lang)
+    )
+  }
+
   _clearFilters() {
     this._filterText = ''
     this._filterRole = ALL_ROLES
@@ -368,6 +441,21 @@ export class GrampsjsUsers extends GrampsjsTableBase {
         </md-icon-button>
         <grampsjs-tooltip for="button-add">
           ${this._('Invite user')}
+        </grampsjs-tooltip>
+
+        <md-icon-button
+          class="edit"
+          aria-label="${this._('Create invite link')}"
+          @click="${this._handleInviteLinkClick}"
+          id="button-invite-link"
+        >
+          <grampsjs-icon
+            path="${mdiLinkPlus}"
+            color="var(--mdc-theme-secondary)"
+          ></grampsjs-icon>
+        </md-icon-button>
+        <grampsjs-tooltip for="button-invite-link">
+          ${this._('Create invite link')}
         </grampsjs-tooltip>
 
         <md-icon-button
@@ -421,6 +509,13 @@ export class GrampsjsUsers extends GrampsjsTableBase {
   _handleDeleteClick(e, username) {
     this.dialogContent = this._deleteUserDialog(username)
     this._openDialog()
+  }
+
+  _handleInviteLinkClick() {
+    this.invitationError = ''
+    this.createdInviteLink = null
+    this._newUserRole = '0'
+    this.dialogContent = 'invite-link'
   }
 
   _handleAddClick() {
@@ -690,6 +785,125 @@ export class GrampsjsUsers extends GrampsjsTableBase {
         </div>
       </md-dialog>
     `
+  }
+
+  _inviteLinkDialog() {
+    const link = this.createdInviteLink
+    return html`
+      <md-dialog open @cancel="${e => e.preventDefault()}">
+        <span slot="headline">${this._('Create invite link')}</span>
+        <div slot="content">
+          ${link
+            ? html`
+                <p>
+                  ${this._(
+                    'Share this link. Whoever opens it enters their e-mail address and receives a personal invitation there.'
+                  )}
+                </p>
+                <p class="invite-link">
+                  <span class="url">${link.url}</span>
+                  <grampsjs-share-url
+                    href="${link.url}"
+                    .appState="${this.appState}"
+                  ></grampsjs-share-url>
+                </p>
+                <p>
+                  ${this._(
+                    'Copy the link now. For security, it cannot be shown again.'
+                  )}
+                </p>
+              `
+            : html`
+                <p>
+                  ${this._(
+                    'Anyone who opens the link enters their e-mail address and receives a personal invitation there. Links can be forwarded, so they cannot grant owner rights.'
+                  )}
+                </p>
+                <div class="invite-fields">
+                  <md-filled-select
+                    id="invite-link-role"
+                    label="${this._('Role')}"
+                    .value="${this._newUserRole}"
+                    @change="${e => {
+                      this._newUserRole = e.target.value
+                    }}"
+                    ?disabled="${this.busy}"
+                  >
+                    ${[0, 1, 2, 3].map(
+                      role => html`
+                        <md-select-option value="${role}"
+                          ><div slot="headline">
+                            ${this._(userRoles[role])}
+                          </div></md-select-option
+                        >
+                      `
+                    )}
+                  </md-filled-select>
+                  <md-filled-text-field
+                    id="invite-link-uses"
+                    type="number"
+                    min="1"
+                    max="100"
+                    value="1"
+                    required
+                    label="${this._('Number of people who can join')}"
+                    ?disabled="${this.busy}"
+                  ></md-filled-text-field>
+                  <md-filled-text-field
+                    id="invite-link-days"
+                    type="number"
+                    min="1"
+                    max="30"
+                    value="7"
+                    required
+                    label="${this._('Valid for (days)')}"
+                    ?disabled="${this.busy}"
+                  ></md-filled-text-field>
+                </div>
+              `}
+          ${this.invitationError
+            ? html`<p class="invite-error" role="alert">
+                ${this.invitationError}
+              </p>`
+            : ''}
+        </div>
+        <div slot="actions">
+          ${link
+            ? html`<md-filled-button
+                @click="${() => {
+                  this.dialogContent = ''
+                  this.createdInviteLink = null
+                }}"
+                >${this._('Done')}</md-filled-button
+              >`
+            : html`<md-text-button
+                  ?disabled="${this.busy}"
+                  @click="${() => {
+                    this.dialogContent = ''
+                  }}"
+                >
+                  ${this._('Cancel')}
+                </md-text-button>
+                <md-filled-button
+                  @click="${this._handleCreateInviteLink}"
+                  ?disabled="${this.busy}"
+                >
+                  ${this._('Create link')}
+                </md-filled-button>`}
+        </div>
+      </md-dialog>
+    `
+  }
+
+  _handleCreateInviteLink() {
+    const uses = this.shadowRoot.querySelector('#invite-link-uses')
+    const days = this.shadowRoot.querySelector('#invite-link-days')
+    if (![uses, days].every(field => field.reportValidity())) return
+    fireEvent(this, 'user:create-invite-link', {
+      role: Number(this.shadowRoot.querySelector('#invite-link-role').value),
+      max_uses: Number(uses.value),
+      expires_in_days: Number(days.value),
+    })
   }
 
   _handleInvite() {
