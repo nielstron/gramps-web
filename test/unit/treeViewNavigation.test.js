@@ -15,7 +15,7 @@ describe('tree view navigation', () => {
 
     view._selectPerson({detail: {grampsId: 'I0002'}})
 
-    expect(navigation).toEqual({path: 'tree/ancestor/I0002'})
+    expect(navigation).toEqual({path: 'tree/ancestor/I0002', replace: false})
   })
 
   it('navigates to a URL containing the newly selected graph', () => {
@@ -31,7 +31,10 @@ describe('tree view navigation', () => {
 
     view._handleTabChange({target: {activeTabIndex: 3}})
 
-    expect(navigation).toEqual({path: 'tree/relationship/I0001'})
+    expect(navigation).toEqual({
+      path: 'tree/relationship/I0001',
+      replace: false,
+    })
   })
 
   it('preserves both endpoints when selecting the connection graph', () => {
@@ -48,7 +51,10 @@ describe('tree view navigation', () => {
 
     view._handleTabChange({target: {activeTabIndex: 5}})
 
-    expect(navigation).toEqual({path: 'tree/connection/I0001/I0002'})
+    expect(navigation).toEqual({
+      path: 'tree/connection/I0001/I0002',
+      replace: false,
+    })
   })
 
   it('persists and immediately opens a newly selected home person', async () => {

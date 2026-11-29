@@ -4,13 +4,16 @@ import '@material/web/select/filled-select'
 import '@material/web/select/select-option'
 
 import {GrampsjsView} from './GrampsjsView.js'
+import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import '../components/GrampsjsUsers.js'
 import '../components/GrampsjsShareUrl.js'
 import '../components/GrampsjsChatPermissions.js'
 import {appUrl} from '../appUrl.js'
 import {fireEvent} from '../util.js'
 
-export class GrampsjsViewUserManagement extends GrampsjsView {
+export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
+  GrampsjsView
+) {
   static get styles() {
     return [
       super.styles,
@@ -29,7 +32,7 @@ export class GrampsjsViewUserManagement extends GrampsjsView {
           border: 1px solid var(--grampsjs-body-font-color-15);
           font-size: 13px;
           padding: 6px 6px;
-          color: var(--grampsjs-body-font-color-75);
+          color: var(--grampsjs-text-secondary-color);
         }
       `,
     ]
@@ -102,6 +105,11 @@ export class GrampsjsViewUserManagement extends GrampsjsView {
   firstUpdated() {
     this._fetchUserData()
     this._fetchInvitations()
+  }
+
+  // users can be added elsewhere, e.g. by restoring a backup
+  handleUpdateStaleData() {
+    this._fetchUserData()
   }
 
   _handleUserChanged(e) {

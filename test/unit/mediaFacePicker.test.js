@@ -4,7 +4,7 @@ import {GrampsjsFaceAnnotations} from '../../src/components/GrampsjsFaceAnnotati
 import {GrampsjsMediaObject} from '../../src/components/GrampsjsMediaObject.js'
 import {GrampsjsObjectPickerDialog} from '../../src/components/GrampsjsObjectPickerDialog.js'
 import {GrampsjsViewMediaLightbox} from '../../src/views/GrampsjsViewMediaLightbox.js'
-import {linkFace, linkedPeople} from '../../src/mediaAnnotations.js'
+import {linkRegion, linkedPeople} from '../../src/mediaAnnotations.js'
 
 const marie = {
   handle: 'marie',
@@ -104,8 +104,9 @@ describe('annotation saving', () => {
         ],
       },
     })
-    await linkFace(state, {
-      personHandle: 'marie',
+    await linkRegion(state, {
+      objHandle: 'marie',
+      objType: 'person',
       mediaHandle: 'photo',
       rect: [12, 21, 43, 61],
     })

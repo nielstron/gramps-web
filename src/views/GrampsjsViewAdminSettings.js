@@ -2,21 +2,25 @@ import '../components/GrampsjsAiSettings.js'
 import '../components/GrampsjsInvitationSettings.js'
 import '../components/GrampsjsNavigationSettings.js'
 import {css, html} from 'lit'
+import {keyed} from 'lit/directives/keyed.js'
 
 import {GrampsjsView} from './GrampsjsView.js'
+import {buttonColorStyles} from '../SharedStyles.js'
 import '../components/GrampsjsCollapsibleSection.js'
+import '../components/GrampsjsBackups.js'
 import '../components/GrampsjsResearcher.js'
-import '../components/GrampsjsImport.js'
-import '../components/GrampsjsImportMedia.js'
 import '../components/GrampsjsMediaFileStatus.js'
 import '../components/GrampsjsMediaStatus.js'
 import '../components/GrampsjsDeleteAll.js'
-import '../components/GrampsjsRestoreBackupConfirmDialog.js'
 import '../components/GrampsjsRelogin.js'
 import '../components/GrampsjsTaskProgressIndicator.js'
 import '../components/GrampsjsTreeQuotas.js'
+import '../components/GrampsjsHelpButton.js'
 
 import {fireEvent, makeHandle} from '../util.js'
+import {appUrl} from '../appUrl.js'
+import {dispatchErrorMessage} from '../taskResponse.js'
+import {isTaskActive} from '../appState.js'
 import {
   TREE_CONFIG_APP_TITLE,
   TREE_CONFIG_PRIMARY_COLOR,
@@ -29,7 +33,6 @@ import {
   mdiAlertCircle,
   mdiAlertOutline,
   mdiCheckCircle,
-  mdiBackupRestore,
   mdiDeleteForever,
   mdiDownload,
   mdiPlus,
@@ -50,38 +53,17 @@ import '@material/web/textfield/filled-text-field.js'
 import '@material/web/select/filled-select.js'
 import '@material/web/select/select-option.js'
 import '@material/web/switch/switch.js'
-
-const VERIFY_OPTIONS_DEFAULTS = {
-  oldage: 90,
-  hwdif: 30,
-  cspace: 8,
-  cbspan: 25,
-  yngmar: 17,
-  oldmar: 50,
-  oldmom: 48,
-  yngmom: 17,
-  yngdad: 18,
-  olddad: 65,
-  wedder: 3,
-  mxchildmom: 12,
-  mxchilddad: 15,
-  lngwdw: 30,
-  oldunm: 99,
-  estimate_age: false,
-  invdate: true,
-}
+import {
+  verifyOptionsFromSettings,
+  verifyOptionsToSettings,
+} from '../verifyOptions.js'
 
 export class GrampsjsViewAdminSettings extends GrampsjsView {
   static get styles() {
     return [
       super.styles,
+      buttonColorStyles,
       css`
-        .card {
-          padding: 1em 1em;
-          border-radius: 16px;
-          background-color: var(--grampsjs-color-shade-230);
-        }
-
         .pre {
           white-space: pre-line;
         }
@@ -106,28 +88,8 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
           padding-top: 1.6em;
         }
 
-        .danger-zone-row p.actions {
-          display: flex;
-          align-items: center;
-          gap: 0.4em;
-        }
-
         .danger-button {
-          --md-outlined-button-label-text-color: var(
-            --grampsjs-alert-error-font-color
-          );
-          --md-outlined-button-focus-label-text-color: var(
-            --grampsjs-alert-error-font-color
-          );
-          --md-outlined-button-hover-label-text-color: var(
-            --grampsjs-alert-error-font-color
-          );
-          --md-outlined-button-pressed-label-text-color: var(
-            --grampsjs-alert-error-font-color
-          );
-          --md-outlined-button-outline-color: var(
-            --grampsjs-alert-error-font-color
-          );
+          --grampsjs-button-color: var(--grampsjs-alert-error-font-color);
         }
 
         .danger-zone p {
@@ -255,9 +217,8 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       _thumbnailResults: {type: Object},
       _verifyResults: {type: Array},
       _verifyLoading: {type: Boolean},
-      _verifyOptions: {type: Object},
+      _verifyOptionsResets: {type: Number},
       _buttonUpdateSearchDisabled: {type: Boolean},
-      _buttonUpdateSearchSemanticDisabled: {type: Boolean},
       _treeName: {type: String},
       _primaryColor: {type: String},
       _secondaryColor: {type: String},
@@ -266,9 +227,6 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       _homePageNoteGrampsId: {},
       _homePageImageGrampsId: {},
       _tags: {type: Array},
-      _restoreReady: {type: Boolean},
-      _restoreUploadHint: {},
-      _restoreSummary: {type: Object},
       _emailSettings: {type: Object},
       _emailPassword: {type: String},
       _testEmail: {type: String},
@@ -281,19 +239,13 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
   constructor() {
     super()
     this._userInfo = {}
-    this._restoreReady = false
-    this._restoreUploadHint = ''
-    this._restoreSummary = {}
-    // Non-reactive: which action to retry after a successful relogin, and
-    // whether the in-flight restore task is a dry run vs. a real apply.
+    // Non-reactive: the action to retry after a successful relogin.
     this._pendingAction = null
-    this._restoreDryRun = false
     this._repairResults = {}
     this._verifyResults = null
     this._verifyLoading = false
-    this._verifyOptions = {...VERIFY_OPTIONS_DEFAULTS}
+    this._verifyOptionsResets = 0
     this._buttonUpdateSearchDisabled = false
-    this._buttonUpdateSearchSemanticDisabled = false
     this._treeName = ''
     this._primaryColor = DEFAULT_PRIMARY
     this._secondaryColor = DEFAULT_SECONDARY
@@ -316,6 +268,24 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     this._emailSettingsLoading = true
     this._emailSettingsSaving = false
     this._testEmailSending = false
+    this._boundHandleTasksChanged = () => this.requestUpdate()
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('tasks:changed', this._boundHandleTasksChanged)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('tasks:changed', this._boundHandleTasksChanged)
+    super.disconnectedCallback()
+  }
+
+  // Whether a search index build runs, started here or by the API
+  _searchReindexRunning() {
+    return (this.appState?.getActiveTasks?.() ?? []).some(
+      task => task.taskName === 'searchReindexFull' && isTaskActive(task)
+    )
   }
 
   renderContent() {
@@ -325,7 +295,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       </p>
 
       <grampsjs-collapsible-section
-        title="${this._('Data')}"
+        heading="${this._('Data')}"
         description="${this._(
           'Quotas, imports, media, and storage management'
         )}"
@@ -333,7 +303,16 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
         <grampsjs-tree-quotas
           .appState="${this.appState}"
         ></grampsjs-tree-quotas>
-        <grampsjs-import .appState="${this.appState}"></grampsjs-import>
+        ${this.appState.permissions.canImport
+          ? html`
+              <h3>${this._('Import')}</h3>
+              <p>
+                <a href="${appUrl('/import')}"
+                  >${this._('Import Family Tree')}</a
+                >
+              </p>
+            `
+          : ''}
 
         <grampsjs-media-status
           .appState="${this.appState}"
@@ -343,14 +322,10 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
               .appState="${this.appState}"
             ></grampsjs-media-file-status>`
           : ''}
-
-        <grampsjs-import-media
-          .appState="${this.appState}"
-        ></grampsjs-import-media>
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
-        title="${this._('Email delivery')}"
+        heading="${this._('Email delivery')}"
         description="${this._('SMTP settings and email delivery test')}"
       >
         <p>
@@ -494,7 +469,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
-        title=${this._('AI assistant')}
+        heading=${this._('AI assistant')}
         description=${this._(
           'Chat and embedding models, providers, and API keys'
         )}
@@ -509,11 +484,18 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
               )}
             </p>`}
       </grampsjs-collapsible-section>
+
       <grampsjs-collapsible-section
-        title="${this._('Search index')}"
+        heading="${this._('Search index')}"
         description="${this._('Manage and rebuild the search index')}"
       >
-        <h3>${this._('Manage search index')}</h3>
+        <h3>
+          ${this._('Manage search index')}
+          <grampsjs-help-button
+            path="administration/search-index/"
+            .appState="${this.appState}"
+          ></grampsjs-help-button>
+        </h3>
 
         ${this._renderSearchStatus()}
 
@@ -522,73 +504,25 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
             'Manually updating the search index is usually unnecessary, but it may become necessary after an upgrade.'
           )}
         </p>
-        <md-outlined-button
-          ?disabled=${this._buttonUpdateSearchDisabled}
-          @click="${() => this._updateSearch(false)}"
-          >${this._('Update search index')}</md-outlined-button
-        >
-        <grampsjs-task-progress-indicator
-          class="button"
-          id="progress-update-search"
-          taskName="searchReindexFull"
-          size="20"
-          .appState="${this.appState}"
-          @task:complete="${() => this._handleSuccessUpdateSearch(false)}"
-        ></grampsjs-task-progress-indicator>
-
-        ${this.appState.dbInfo?.server?.semantic_search
-          ? html`
-              <h3>${this._('Manage semantic search index')}</h3>
-
-              ${this._renderSearchStatus(true)}
-
-              <p>
-                ${this._(
-                  'Updating the semantic search index requires substantial time and computational resources. Run this operation only when necessary.'
-                )}
-              </p>
-              <p>
-                <md-outlined-button
-                  ?disabled=${this._buttonUpdateSearchSemanticDisabled}
-                  @click="${() => this._updateSearch(true)}"
-                  >${this._(
-                    'Regenerate semantic search index'
-                  )}</md-outlined-button
-                >
-                <grampsjs-task-progress-indicator
-                  class="button"
-                  id="progress-update-search-semantic"
-                  taskName="searchReindexFullSemantic"
-                  size="20"
-                  .appState="${this.appState}"
-                  @task:complete="${() =>
-                    this._handleSuccessUpdateSearch(true)}"
-                ></grampsjs-task-progress-indicator>
-              </p>
-              <p>
-                <md-outlined-button
-                  ?disabled=${this._buttonUpdateSearchSemanticDisabled ||
-                  this.appState.dbInfo?.search?.sifts?.semantic_index_stale ===
-                    true}
-                  @click="${() => this._updateSearch(true, true)}"
-                  >${this._('Update semantic search index')}</md-outlined-button
-                >
-                <grampsjs-task-progress-indicator
-                  class="button"
-                  id="progress-update-search-semantic-incremental"
-                  taskName="searchReindexIncrementalSemantic"
-                  size="20"
-                  .appState="${this.appState}"
-                  @task:complete="${() =>
-                    this._handleSuccessUpdateSearch(true)}"
-                ></grampsjs-task-progress-indicator>
-              </p>
-            `
-          : ''}
+        <div class="button-row">
+          <md-outlined-button
+            ?disabled=${this._buttonUpdateSearchDisabled ||
+            this._searchReindexRunning()}
+            @click="${() => this._updateSearch()}"
+            >${this._('Update search index')}</md-outlined-button
+          >
+          <grampsjs-task-progress-indicator
+            id="progress-update-search"
+            taskName="searchReindexFull"
+            size="20"
+            .appState="${this.appState}"
+            @task:complete="${() => this._handleSuccessUpdateSearch()}"
+          ></grampsjs-task-progress-indicator>
+        </div>
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
-        title="${this._('Tree settings')}"
+        heading="${this._('Tree settings')}"
         description="${this._('Tree name and researcher information')}"
       >
         <h3>${this._('Family Tree name')}</h3>
@@ -614,7 +548,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
-        title="${this._('Customization')}"
+        heading="${this._('Customization')}"
         description="${this._('Colors, branding, and visual appearance')}"
       >
         <h3>${this._('Theme colors')}</h3>
@@ -728,7 +662,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
             <grampsjs-icon
               slot="icon"
               path="${mdiDownload}"
-              color="var(--mdc-theme-primary)"
+              color="currentColor"
             ></grampsjs-icon>
             ${this._('Export')}
           </md-outlined-button>
@@ -736,7 +670,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
             <grampsjs-icon
               slot="icon"
               path="${mdiUpload}"
-              color="var(--mdc-theme-primary)"
+              color="currentColor"
             ></grampsjs-icon>
             ${this._('Import')}
           </md-outlined-button>
@@ -779,28 +713,35 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
-        title="${this._('Family Tree Processing')}"
+        heading="${this._('Family Tree Processing')}"
         description="${this._(
           'Database checks, repairs, and other operations'
         )}"
       >
-        <h3>${this._('Check and Repair')}</h3>
+        <h3>
+          ${this._('Check and Repair')}
+          <grampsjs-help-button
+            path="administration/check-repair/"
+            .appState="${this.appState}"
+          ></grampsjs-help-button>
+        </h3>
         <p>
           ${this._(
             'This tool checks the database for integrity problems, fixing the problems it can.'
           )}
         </p>
-        <md-outlined-button @click="${this._checkRepair}"
-          >${this._('Check and Repair')}</md-outlined-button
-        >
-        <grampsjs-task-progress-indicator
-          class="button"
-          id="progress-repair"
-          taskName="repairDb"
-          size="20"
-          .appState="${this.appState}"
-          @task:complete="${this._handleRepairComplete}"
-        ></grampsjs-task-progress-indicator>
+        <div class="button-row">
+          <md-outlined-button @click="${this._checkRepair}"
+            >${this._('Check and Repair')}</md-outlined-button
+          >
+          <grampsjs-task-progress-indicator
+            id="progress-repair"
+            taskName="repairDb"
+            size="20"
+            .appState="${this.appState}"
+            @task:complete="${this._handleRepairComplete}"
+          ></grampsjs-task-progress-indicator>
+        </div>
 
         ${this._repairResults?.num_errors !== undefined
           ? html`<p class="card">
@@ -818,41 +759,54 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
             'Regenerate cached thumbnails for existing media. New uploads are processed automatically.'
           )}
         </p>
-        <md-outlined-button @click="${this._repairThumbnails}">
-          ${this._('Repair thumbnails')}
-        </md-outlined-button>
-        <grampsjs-task-progress-indicator
-          id="progress-thumbnails"
-          taskName="repairThumbnails"
-          .appState="${this.appState}"
-          @task:complete="${this._handleThumbnailsComplete}"
-        ></grampsjs-task-progress-indicator>
+        <div class="button-row">
+          <md-outlined-button @click="${this._repairThumbnails}">
+            ${this._('Repair thumbnails')}
+          </md-outlined-button>
+          <grampsjs-task-progress-indicator
+            id="progress-thumbnails"
+            taskName="repairThumbnails"
+            size="20"
+            .appState="${this.appState}"
+            @task:complete="${this._handleThumbnailsComplete}"
+          ></grampsjs-task-progress-indicator>
+        </div>
         ${this._thumbnailResults
           ? html`<pre>${JSON.stringify(this._thumbnailResults, null, 2)}</pre>`
           : ''}
 
-        <h3>${this._('Verify the Data')}</h3>
-        <p>${this._('Verifies the data against user-defined tests')}</p>
-        ${this._renderVerifyOptions()}
-        <md-outlined-button
-          ?disabled="${this._verifyLoading}"
-          @click="${this._runVerify}"
-        >
+        <h3>
           ${this._('Verify the Data')}
-        </md-outlined-button>
-        <grampsjs-task-progress-indicator
-          class="button"
-          id="progress-verify"
-          taskName="verifyDb"
-          size="20"
-          .appState="${this.appState}"
-          @task:complete="${this._handleVerifyComplete}"
-        ></grampsjs-task-progress-indicator>
+          <grampsjs-help-button
+            path="administration/check-repair/"
+            .appState="${this.appState}"
+          ></grampsjs-help-button>
+        </h3>
+        <p>${this._('Verifies the data against user-defined tests')}</p>
+        ${keyed(this._verifyOptionsResets, this._renderVerifyOptions())}
+        <div class="button-row">
+          <md-outlined-button
+            ?disabled="${this._verifyLoading}"
+            @click="${this._runVerify}"
+          >
+            ${this._('Verify the Data')}
+          </md-outlined-button>
+          <md-outlined-button @click="${this._resetVerifyOptions}">
+            ${this._('Reset')}
+          </md-outlined-button>
+          <grampsjs-task-progress-indicator
+            id="progress-verify"
+            taskName="verifyDb"
+            size="20"
+            .appState="${this.appState}"
+            @task:complete="${this._handleVerifyComplete}"
+          ></grampsjs-task-progress-indicator>
+        </div>
         ${this._renderVerifyResults()}
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
-        title="${this._('Tags')}"
+        heading="${this._('Tags')}"
         description="${this._('Organize Tags')}"
       >
         <p>
@@ -860,7 +814,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
             <grampsjs-icon
               slot="icon"
               path="${mdiPlus}"
-              color="var(--mdc-theme-primary)"
+              color="currentColor"
             ></grampsjs-icon>
             ${this._('New Tag')}
           </md-outlined-button>
@@ -874,7 +828,19 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
-        title="${this._('Danger Zone')}"
+        heading="${this._('Backups')}"
+        description="${this._(
+          'Create, download, and restore backups of the tree'
+        )}"
+      >
+        <grampsjs-backups
+          .appState="${this.appState}"
+          username="${this._userInfo?.name || ''}"
+        ></grampsjs-backups>
+      </grampsjs-collapsible-section>
+
+      <grampsjs-collapsible-section
+        heading="${this._('Danger Zone')}"
         description="${this._('Irreversible operations on tree data')}"
       >
         <div class="danger-zone">
@@ -885,7 +851,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
                 'Clear the family tree by removing all existing objects. Optionally, select specific types of objects for deletion.'
               )}
             </p>
-            <p class="actions first-control">
+            <p class="button-row first-control">
               <md-outlined-button
                 class="danger-button"
                 @click="${this._openDeleteAll}"
@@ -893,59 +859,16 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
                 <grampsjs-icon
                   slot="icon"
                   path="${mdiDeleteForever}"
-                  color="var(--grampsjs-alert-error-font-color)"
+                  color="currentColor"
                 ></grampsjs-icon>
                 ${this._('Delete')}
               </md-outlined-button>
               <grampsjs-task-progress-indicator
-                class="button"
                 id="progress-delete-all"
                 taskName="deleteObjects"
                 size="20"
                 .appState="${this.appState}"
                 @task:complete="${this._handleDeleteAllComplete}"
-              ></grampsjs-task-progress-indicator>
-            </p>
-          </div>
-
-          <div class="danger-zone-row">
-            <p class="bold">${this._('Restore from Backup')}</p>
-            <p>
-              ${this._(
-                'Reset the tree to match an uploaded Gramps XML backup, adding, updating, and deleting objects as needed. This is a destructive replace, not a merge.'
-              )}
-            </p>
-            <p class="first-control">
-              <grampsjs-form-upload
-                id="upload-restore"
-                accept=".gramps"
-                filename
-                outlined
-                .appState="${this.appState}"
-                @formdata:changed="${this._handleRestoreUploadChanged}"
-              ></grampsjs-form-upload>
-            </p>
-            ${this._restoreUploadHint || ''}
-            <p class="actions">
-              <md-outlined-button
-                class="danger-button"
-                ?disabled="${!this._restoreReady}"
-                @click="${this._openRestorePreview}"
-              >
-                <grampsjs-icon
-                  slot="icon"
-                  path="${mdiBackupRestore}"
-                  color="var(--grampsjs-alert-error-font-color)"
-                ></grampsjs-icon>
-                ${this._('Preview Restore')}
-              </md-outlined-button>
-              <grampsjs-task-progress-indicator
-                class="button"
-                id="progress-restore"
-                taskName="restoreBackup"
-                size="20"
-                .appState="${this.appState}"
-                @task:complete="${this._handleRestoreTaskComplete}"
               ></grampsjs-task-progress-indicator>
             </p>
           </div>
@@ -956,11 +879,6 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
         .appState="${this.appState}"
         @delete-objects="${this._handleDeleteAll}"
       ></grampsjs-delete-all>
-      <grampsjs-restore-backup-confirm-dialog
-        .appState="${this.appState}"
-        .summary="${this._restoreSummary}"
-        @restore-confirmed="${this._handleRestoreConfirmed}"
-      ></grampsjs-restore-backup-confirm-dialog>
       <grampsjs-relogin
         .appState="${this.appState}"
         @relogin="${this._handleRelogin}"
@@ -969,9 +887,8 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     `
   }
 
-  _renderSearchStatus(semantic = false) {
-    const property = semantic ? 'count_semantic' : 'count'
-    const count = this.appState.dbInfo?.search?.sifts?.[property] ?? -1
+  _renderSearchStatus() {
+    const count = this.appState.dbInfo?.search?.sifts?.count ?? -1
     const objCounts = this.appState.dbInfo?.object_counts ?? {}
     const objCount = Object.values(objCounts).reduce(
       (sum, value) => sum + value,
@@ -987,17 +904,6 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
       path="${mdiCheckCircle}"
       color="currentColor"
     ></grampsjs-icon>`
-    if (
-      semantic &&
-      this.appState.dbInfo?.search?.sifts?.semantic_index_stale === true
-    ) {
-      return html`<p class="alert error">
-        ${iconError}
-        ${this._(
-          'The semantic search index is out of date. A full reindex is required.'
-        )}
-      </p>`
-    }
     const icon = objCount === 0 || count / objCount > 0.98 ? iconOk : iconError
     return html`<p class="small">
       ${icon} ${this._('Status')}:
@@ -1014,130 +920,12 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     }
   }
 
-  // Retries whichever danger-zone action requested relogin (delete-all or
-  // restore-from-backup preview/apply) once a fresh token is obtained.
+  // Retries the danger-zone action that requested relogin once a fresh token
+  // is obtained.
   _handleRelogin() {
     const action = this._pendingAction
     this._pendingAction = null
     action?.()
-  }
-
-  _handleRestoreUploadChanged() {
-    const uploadForm = this.renderRoot.querySelector('#upload-restore')
-    const file = uploadForm?.file
-    if (!file?.name) {
-      this._restoreReady = false
-      this._restoreUploadHint = ''
-      return
-    }
-    if (!file.name.toLowerCase().endsWith('.gramps')) {
-      this._restoreReady = false
-      this._restoreUploadHint = html`<p class="alert error">
-        ${this._('Unsupported format')}
-      </p>`
-      return
-    }
-    this._restoreUploadHint = ''
-    this._restoreReady = true
-  }
-
-  _openRestorePreview() {
-    if (!this._restoreReady) return
-    if (this.appState.auth.isTokenFresh()) {
-      this._submitRestore(true)
-    } else {
-      this._pendingAction = () => this._submitRestore(true)
-      this.renderRoot.querySelector('grampsjs-relogin').show()
-    }
-  }
-
-  _handleRestoreConfirmed() {
-    if (this.appState.auth.isTokenFresh()) {
-      this._submitRestore(false)
-    } else {
-      this._pendingAction = () => this._submitRestore(false)
-      this.renderRoot.querySelector('grampsjs-relogin').show()
-    }
-  }
-
-  async _submitRestore(dryRun) {
-    const uploadForm = this.renderRoot.querySelector('#upload-restore')
-    const file = uploadForm?.file
-    if (!file) return
-    this._restoreDryRun = dryRun
-    const prog = this.renderRoot.querySelector('#progress-restore')
-    prog.reset()
-    prog.open = true
-    const url = `/api/importers/gramps/file/restore${
-      dryRun ? '?dry_run=true' : ''
-    }`
-    const res = await this.appState.apiPost(url, file, {
-      isJson: false,
-      dbChanged: false,
-      requireFresh: true,
-    })
-    if ('error' in res) {
-      // The access token can be silently refreshed (and thus lose its
-      // freshness) between the isTokenFresh() check in _openRestorePreview /
-      // _handleRestoreConfirmed and this request actually going out — e.g.
-      // when it was within a minute of expiring at click time (see
-      // Auth.getValidAccessToken() / _shouldRefresh() in api.js). Route that
-      // race into the same relogin flow instead of surfacing a raw 401.
-      if (res.errorDetail?.status === 401) {
-        prog.reset()
-        prog.open = false
-        this._pendingAction = () => this._submitRestore(dryRun)
-        this.renderRoot.querySelector('grampsjs-relogin').show()
-        return
-      }
-      prog.setError()
-      prog.errorMessage = res.error
-      return
-    }
-    if ('task' in res) {
-      const taskId = res.task?.id || ''
-      if (taskId) {
-        this.appState.registerTask(
-          taskId,
-          dryRun ? 'Preview Restore from Backup' : 'Restore from Backup',
-          {taskName: 'restoreBackup'}
-        )
-      }
-      prog.taskId = taskId
-      return
-    }
-    prog.setComplete()
-    if (dryRun) {
-      // A plain 200 response is wrapped as {data, total_count, etag} by
-      // apiPutPostDelete (only the 202/task shape returns the body as-is).
-      this._handleRestorePreviewResult(res.data)
-    } else {
-      this._handleRestoreApplyComplete()
-    }
-  }
-
-  _handleRestoreTaskComplete(e) {
-    if (this._restoreDryRun) {
-      const result = JSON.parse(e.detail?.status?.result || '{}')
-      this._handleRestorePreviewResult(result)
-    } else {
-      this._handleRestoreApplyComplete()
-    }
-  }
-
-  _handleRestorePreviewResult(summary) {
-    this._restoreSummary = summary || {}
-    this.renderRoot
-      .querySelector('grampsjs-restore-backup-confirm-dialog')
-      .show()
-  }
-
-  _handleRestoreApplyComplete() {
-    const uploadForm = this.renderRoot.querySelector('#upload-restore')
-    uploadForm?.reset()
-    this._restoreReady = false
-    this._restoreSummary = {}
-    fireEvent(this, 'db:changed')
   }
 
   async _handleDeleteAll(e) {
@@ -1154,7 +942,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     })
     if ('error' in data) {
       prog.setError()
-      prog.errorMessage = data.error
+      prog.errorMessage = dispatchErrorMessage(this.appState, data)
     } else if ('task' in data) {
       const taskId = data.task?.id || ''
       if (taskId)
@@ -1171,70 +959,37 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     fireEvent(this, 'db:changed')
   }
 
-  async _updateSearch(semantic = false, incremental = false) {
-    let id
-    if (semantic) {
-      id = incremental
-        ? 'progress-update-search-semantic-incremental'
-        : 'progress-update-search-semantic'
-    } else {
-      id = 'progress-update-search'
-    }
-    const prog = this.renderRoot.querySelector(`#${id}`)
+  async _updateSearch() {
+    const prog = this.renderRoot.querySelector('#progress-update-search')
     prog.reset()
     prog.open = true
-    const params = new URLSearchParams()
-    if (!incremental) params.append('full', '1')
-    if (semantic) params.append('semantic', '1')
-    const url = `/api/search/index/?${params.toString()}`
-    if (semantic) {
-      this._buttonUpdateSearchSemanticDisabled = true
-    } else {
-      this._buttonUpdateSearchDisabled = true
-    }
+    const url = '/api/search/index/?full=1'
+    this._buttonUpdateSearchDisabled = true
     // Search reindex doesn't mutate database records, and the index update
     // happens asynchronously — suppress the automatic db:changed so stale-data
     // refreshes don't fire before the task completes.
     const data = await this.appState.apiPost(url, undefined, {dbChanged: false})
     if ('error' in data) {
       prog.setError()
-      prog.errorMessage = data.error
-      this._doneUpdateSearch(semantic)
+      prog.errorMessage = dispatchErrorMessage(this.appState, data)
+      this._buttonUpdateSearchDisabled = false
     } else if ('task' in data) {
       const taskId = data.task?.id || ''
       if (taskId) {
-        let label
-        let taskName
-        if (!semantic) {
-          label = 'Update search index'
-          taskName = 'searchReindexFull'
-        } else if (incremental) {
-          label = 'Update semantic search index'
-          taskName = 'searchReindexIncrementalSemantic'
-        } else {
-          label = 'Regenerate semantic search index'
-          taskName = 'searchReindexFullSemantic'
-        }
-        this.appState.registerTask(taskId, label, {taskName})
+        this.appState.registerTask(taskId, 'Update search index', {
+          taskName: 'searchReindexFull',
+        })
       }
       prog.taskId = taskId
     } else {
       prog.setComplete()
-      this._handleSuccessUpdateSearch(semantic)
+      this._handleSuccessUpdateSearch()
     }
   }
 
-  _handleSuccessUpdateSearch(semantic = false) {
-    this._doneUpdateSearch(semantic)
+  _handleSuccessUpdateSearch() {
+    this._buttonUpdateSearchDisabled = false
     fireEvent(this, 'db:changed')
-  }
-
-  _doneUpdateSearch(semantic = false) {
-    if (semantic) {
-      this._buttonUpdateSearchSemanticDisabled = false
-    } else {
-      this._buttonUpdateSearchDisabled = false
-    }
   }
 
   async _checkRepair() {
@@ -1247,7 +1002,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     })
     if ('error' in data) {
       prog.setError()
-      prog.errorMessage = data.error
+      prog.errorMessage = dispatchErrorMessage(this.appState, data)
     } else if ('task' in data) {
       const taskId = data.task?.id || ''
       if (taskId)
@@ -1332,6 +1087,27 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     }
   }
 
+  // The options are kept in the settings, so they persist between runs.
+  get _verifyOptions() {
+    return verifyOptionsFromSettings(this.appState?.settings?.verifyOptions)
+  }
+
+  _setVerifyOption(key, value) {
+    this.appState.updateSettings({
+      verifyOptions: verifyOptionsToSettings({
+        ...this._verifyOptions,
+        [key]: value,
+      }),
+    })
+  }
+
+  // Restores the defaults. The fields are rendered anew, so that a field
+  // holding an entry that was never applied shows its default again.
+  _resetVerifyOptions() {
+    this.appState.updateSettings({verifyOptions: {}})
+    this._verifyOptionsResets += 1
+  }
+
   _handleVerifyComplete(e) {
     const info = e.detail?.status?.info
     if (info !== undefined) {
@@ -1389,8 +1165,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
                 .value="${String(this._verifyOptions[key])}"
                 @change="${e => {
                   const v = parseInt(e.target.value, 10)
-                  if (!Number.isNaN(v))
-                    this._verifyOptions = {...this._verifyOptions, [key]: v}
+                  if (!Number.isNaN(v)) this._setVerifyOption(key, v)
                 }}"
               ></md-filled-text-field>
             </div>
@@ -1403,12 +1178,7 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
             <label class="verify-option-bool">
               <md-switch
                 ?selected="${this._verifyOptions[key]}"
-                @change="${e => {
-                  this._verifyOptions = {
-                    ...this._verifyOptions,
-                    [key]: e.target.selected,
-                  }
-                }}"
+                @change="${e => this._setVerifyOption(key, e.target.selected)}"
               ></md-switch>
               ${label}
             </label>

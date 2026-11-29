@@ -8,15 +8,16 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import {html} from 'lit'
 
-import '@material/web/textfield/outlined-text-field'
+import '@material/web/textfield/filled-text-field.js'
 
 import '../components/GrampsjsMarkdownEditor.js'
 import '../components/GrampsjsFormString.js'
 import '../components/GrampsjsFormSelectObjectList.js'
 import {GrampsjsViewNewSource} from './GrampsjsViewNewSource.js'
 
-import {makeHandle, fireEvent} from '../util.js'
+import {makeHandle, fireEvent, reportRequiredField} from '../util.js'
 import {clearDraftsWithPrefix} from '../api.js'
+import {clearTagCache, fetchAllTags} from '../tags.js'
 
 const dataDefault = {
   _class: 'Source',
@@ -57,23 +58,25 @@ export class GrampsjsViewNewBlogPost extends GrampsjsViewNewSource {
     return html`
       <h2>${this._(this.grampsId ? 'Edit Blog Post' : 'New Blog Post')}</h2>
 
-      <h4 class="label">${this._('Title')}</h4>
+      <h3 class="label">${this._('Title')}</h3>
       <p>
-        <md-outlined-text-field
+        <md-filled-text-field
           required
+          supporting-text="&nbsp;"
           style="width:100%;"
           @input="${this.handleName}"
+          @blur="${this.handleName}"
           id="source-name"
           .value=${live(this.data.title || '')}
-        ></md-outlined-text-field>
+        ></md-filled-text-field>
       </p>
 
       ${this.grampsId
-        ? html`<h4 class="label">${this._('Author')}</h4>
+        ? html`<h3 class="label">${this._('Author')}</h3>
             <p>${this.data.author}</p>`
         : ''}
 
-      <h4 class="label">${this._('Cover image')}</h4>
+      <h3 class="label">${this._('Cover image')}</h3>
       <grampsjs-form-select-object
         objectType="media"
         label=${this._('Choose cover image')}
@@ -93,7 +96,7 @@ export class GrampsjsViewNewBlogPost extends GrampsjsViewNewSource {
               >${this._('Remove cover image')}</md-text-button
             >`
         : ''}
-      <h4 class="label">${this._('Content')}</h4>
+      <h3 class="label">${this._('Content')}</h3>
       <p>
         ${keyed(
           this._loadedId,
@@ -138,6 +141,7 @@ export class GrampsjsViewNewBlogPost extends GrampsjsViewNewSource {
   }
 
   handleName(e) {
+    reportRequiredField(e.target, this._('This field is mandatory'))
     this.checkFormValidity()
     this.data = {...this.data, title: e.target.value}
   }
@@ -236,18 +240,15 @@ export class GrampsjsViewNewBlogPost extends GrampsjsViewNewSource {
       },
       {
         ...note,
-        private: !!this.data.private,
         handle: handleNote,
         tag_list: tagList,
+        private: Boolean(source.private),
       },
     ]
   }
 
   async _fetchBlogTagHandle() {
-    const lang = this.appState?.i18n?.lang || 'en'
-    const data = await this.appState.apiGet(
-      `/api/tags/?locale=${lang}&pagesize=500`
-    )
+    const data = await fetchAllTags(this.appState)
     if ('data' in data) {
       this._allTags = data.data
       this._draftTagHandle =
@@ -266,6 +267,7 @@ export class GrampsjsViewNewBlogPost extends GrampsjsViewNewSource {
     if ('error' in data) {
       return data.error
     }
+    clearTagCache()
     await this._fetchBlogTagHandle()
     return this._blogTagHandle ? '' : this._('Failed to fetch the Blog tag')
   }
@@ -443,6 +445,7 @@ export class GrampsjsViewNewBlogPost extends GrampsjsViewNewSource {
           name: 'Blog Draft',
         })
         if ('error' in result) throw new Error(result.error)
+        clearTagCache()
         await this._fetchBlogTagHandle()
         if (!this._draftTagHandle)
           throw new Error(this._('Failed to fetch the Blog tag'))

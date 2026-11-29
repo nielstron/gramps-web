@@ -26,10 +26,16 @@ export function normalizeTreeView(view) {
   return TREE_VIEWS.includes(view) ? view : DEFAULT_TREE_VIEW
 }
 
+// The app path of the tree view showing `grampsId` in `chart`, without the
+// person when there is none. The path of the connection graph also has the
+// person `targetGrampsId` that `grampsId` is connected to, if any.
+export function treeViewPath(chart, grampsId, targetGrampsId = '') {
+  const target = chart === 'connection' && grampsId ? targetGrampsId : ''
+  return ['tree', chart, grampsId, target].filter(Boolean).join('/')
+}
+
+// The app path of `treeViewPath` for `view`, or for the default view if
+// `view` is unknown
 export function getTreePath(view, grampsId, targetGrampsId = '') {
-  const normalizedView = normalizeTreeView(view)
-  const basePath = `tree/${normalizedView}/${grampsId}`
-  return normalizedView === 'connection' && targetGrampsId
-    ? `${basePath}/${targetGrampsId}`
-    : basePath
+  return treeViewPath(normalizeTreeView(view), grampsId, targetGrampsId)
 }

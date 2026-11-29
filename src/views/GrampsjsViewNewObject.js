@@ -118,10 +118,12 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
         ].join(', ')
       )
       .forEach(element => element.reset())
-    this.shadowRoot.querySelectorAll('mwc-textfield').forEach(element => {
-      // eslint-disable-next-line no-param-reassign
-      element.value = ''
-    })
+    this.shadowRoot
+      .querySelectorAll('md-filled-text-field')
+      .forEach(element => {
+        // eslint-disable-next-line no-param-reassign
+        element.value = ''
+      })
     this.isFormValid = false
   }
 
@@ -209,7 +211,7 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
           <grampsjs-icon
             slot="icon"
             path="${mdiClose}"
-            color="var(--md-outlined-button-label-text-color, var(--mdc-theme-primary))"
+            color="currentColor"
           ></grampsjs-icon>
           ${this._('Reset')}
         </md-outlined-button>
@@ -232,7 +234,7 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
           <grampsjs-icon
             slot="icon"
             path="${mdiContentSave}"
-            color="var(--md-filled-button-label-text-color, var(--mdc-theme-on-primary))"
+            color="currentColor"
           ></grampsjs-icon>
           ${this._('Add')}
         </md-filled-button>
@@ -242,12 +244,25 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
 
   _renderCitationForm() {
     return html`
-      <h3>${this._('Citation')}</h3>
+      <h3 class="label">${this._('Citation')}</h3>
 
       <grampsjs-form-select-object-list
         multiple
         id="object-citation"
         objectType="citation"
+        .appState="${this.appState}"
+      ></grampsjs-form-select-object-list>
+    `
+  }
+
+  _renderMediaForm(label = 'Media') {
+    return html`
+      <h3 class="label">${this._(label)}</h3>
+
+      <grampsjs-form-select-object-list
+        multiple
+        id="object-media"
+        objectType="media"
         .appState="${this.appState}"
       ></grampsjs-form-select-object-list>
     `
@@ -322,6 +337,15 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
       this.data = {
         ...this.data,
         citation_list: e.detail.data ?? [],
+      }
+    }
+    if (originalTarget.id === 'object-media-list') {
+      this.data = {
+        ...this.data,
+        media_list: (e.detail.data ?? []).map(ref => ({
+          _class: 'MediaRef',
+          ref,
+        })),
       }
     }
   }

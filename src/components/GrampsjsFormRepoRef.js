@@ -3,8 +3,6 @@ Form for adding a new event reference
 */
 
 import {html} from 'lit'
-import '@material/mwc-textfield'
-import '@material/mwc-button'
 
 import './GrampsjsFormSelectType.js'
 import './GrampsjsFormSelectObjectList.js'
@@ -67,6 +65,7 @@ class GrampsjsFormRepoRef extends GrampsjsObjectForm {
         .value="${this.data.media_type}"
       >
       </grampsjs-form-select-type>
+      ${this.renderPrivate()}
     `
   }
 

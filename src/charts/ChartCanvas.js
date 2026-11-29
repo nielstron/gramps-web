@@ -33,18 +33,22 @@ export const place = node => [node.x, node.y]
 //   layouts.
 // - `enterNode(selection)`: appends new node elements, with a `.person-card`
 //   group in each person node.
-// - `isRootPerson(node)`: whether the node is the root person's card, which
-//   gets a shadow.
+// - `isRootPerson(node)`: whether the node is the root person's node, whose
+//   card gets a shadow unless `hasShadow` says otherwise.
 // - `linkEnds(link)`: the start and end of a link, which move with its source
-//   and target node, and `linkPath(ends)`: the path between them.
+//   and target node, and `linkPath(ends, link)`: the path of the link between
+//   them.
 // - `styleLinks(links, palette)`: the stroke of the links.
 // - Optionally `drawnNodes(layout)` and `drawnLinks(layout)`: the nodes and
-//   links to draw, `isPerson(node)`, and `drawExtras(nodes, options)`: whatever
-//   else the nodes show.
+//   links to draw, `isPerson(node)`, `hasShadow(node)`: whether a person's
+//   card gets a shadow, `drawExtras(nodes, options)`: whatever
+//   else the nodes show, and `fadesLinks`: whether the links of a new layout
+//   fade in where they end up, while the old ones fade out, instead of moving
+//   with their nodes.
 export class ChartCanvas {
   constructor() {
     this._svg = create('svg')
-      .attr('font-family', 'Inter var')
+      .attr('font-family', "'Inter var', 'Gramps Symbols', sans-serif")
       .attr('font-size', 13)
     const content = this._svg.append('g').attr('id', 'chart-content')
     this._viewport = new ChartViewport(this._svg, content)
@@ -129,6 +133,8 @@ export class ChartCanvas {
       getImageUrl: settings.getImageUrl,
       nameDisplayFormat,
       locale: settings.locale,
+      birthSymbol: settings.birthSymbol,
+      deathSymbol: settings.deathSymbol,
       palette,
       boxWidth,
       boxHeight,
@@ -158,24 +164,37 @@ export class ChartCanvas {
     return true
   }
 
+  hasShadow(node) {
+    return this.isRootPerson(node)
+  }
+
   drawExtras() {}
 
+  get fadesLinks() {
+    return false
+  }
+
   _joinLinks(layout, {previous, shift, duration}, palette) {
+    const fade = duration > 0 && this.fadesLinks
     const links = joinWithTransitions(
       this._links,
       '.link',
       this.drawnLinks(layout),
       {
         key: link => this.linkKey(link),
+        // Fading links all leave and enter again
+        previousKey: fade ? () => undefined : undefined,
         enter: enter => enter.append('path').attr('class', 'link'),
         exit: exit =>
-          exit.attr('d', link => this.linkPath(this.linkEnds(link).map(shift))),
+          exit.attr('d', link =>
+            this.linkPath(this.linkEnds(link).map(shift), link)
+          ),
         duration,
       }
     )
     this.styleLinks(links, palette)
 
-    if (duration > 0) {
+    if (duration > 0 && !fade) {
       // The ends of a link move with the nodes they belong to
       const startOf = (point, node) => {
         const [x, y] = previous(this.nodeKey(node), place(node))
@@ -188,10 +207,10 @@ export class ChartCanvas {
           const [start, end] = this.linkEnds(link)
           const from = interpolatePoint(startOf(start, link.source), start)
           const to = interpolatePoint(startOf(end, link.target), end)
-          return t => this.linkPath([from(t), to(t)])
+          return t => this.linkPath([from(t), to(t)], link)
         })
     } else {
-      links.attr('d', link => this.linkPath(this.linkEnds(link)))
+      links.attr('d', link => this.linkPath(this.linkEnds(link), link))
     }
   }
 
@@ -209,20 +228,22 @@ export class ChartCanvas {
           }),
         duration,
       }
-    )
-      .style('filter', node =>
-        interactive && this.isRootPerson(node)
-          ? `drop-shadow(0 3px 8px ${palette.shadow})`
-          : null
-      )
-      .on(
-        'click.pin',
-        interactive
-          ? (event, node) => {
-              if (this.isPerson(node)) {
-                this._viewport.rememberClick(node.handle, this.nodeKey(node))
-              }
+    ).on(
+      'click.pin',
+      interactive
+        ? (event, node) => {
+            if (this.isPerson(node)) {
+              this._viewport.rememberClick(node.handle, this.nodeKey(node))
             }
+          }
+        : null
+    )
+    // The root person's card has a shadow, which buttons next to it do not
+    nodes
+      .select('.person-card')
+      .style('filter', node =>
+        interactive && this.hasShadow(node)
+          ? `drop-shadow(0 3px 8px ${palette.shadow})`
           : null
       )
     moveElements(nodes, {

@@ -8,7 +8,7 @@ import '../components/GrampsjsPillToggle.js'
 import {GrampsjsView} from './GrampsjsView.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import {sdnToJsDate} from '../gcalendar.js'
-import {fireEvent} from '../util.js'
+import {fireEvent, personAndFamilyEventHandles} from '../util.js'
 import {toIntlLocale} from '../locale.js'
 import '../components/GrampsjsTimeline.js'
 import '../components/GrampsjsFormSelectObject.js'
@@ -156,6 +156,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._filterEventHandles = null
     this._filterPlaceHandles = null
     this._resetClickedState()
+    this._fetchPersonEvents()
     this._writeTimelineUrl()
   }
 
@@ -200,25 +201,37 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
   }
 
-  async _fetchRelationshipEvents() {
-    const grampsId = this._activeFilter?.object?.gramps_id
+  // Loads the events of the filtered person (or their ancestors or
+  // descendants) together with the events of their families.
+  async _fetchPersonEvents() {
+    if (this._activeFilter?.object_type !== 'person') return
+    const person = this._activeFilter.object
     const mode = this._personFilterMode
-    if (!grampsId || mode === PERSON_SCOPE_SELF) return
     this._relSeq = (this._relSeq ?? 0) + 1
     const seq = this._relSeq
-    const rules = personScopeRules(grampsId, mode)
-    const result = await this.appState.apiGet(
-      `/api/people/?rules=${encodeURIComponent(
+    const query = 'keys=handle,event_ref_list,extended&extend=family_list'
+    let url
+    if (mode === PERSON_SCOPE_SELF) {
+      if (!person?.handle) return
+      url = `/api/people/${person.handle}?${query}`
+    } else {
+      if (!person?.gramps_id) return
+      // depth 100 is intentionally large; actual results are bounded by tree size
+      const rules = personScopeRules(person.gramps_id, mode)
+      url = `/api/people/?rules=${encodeURIComponent(
         JSON.stringify(rules)
-      )}&keys=handle,event_ref_list`
-    )
+      )}&${query}`
+    }
+    const result = await this.appState.apiGet(url)
     if (seq !== this._relSeq) return
     if ('data' in result) {
+      const people = mode === PERSON_SCOPE_SELF ? [result.data] : result.data
       this._filterEventHandles = new Set(
-        result.data.flatMap(p => (p.event_ref_list ?? []).map(r => r.ref))
+        people.flatMap(personAndFamilyEventHandles)
       )
     } else if ('error' in result) {
-      this._filterEventHandles = new Set()
+      // Person mode keeps showing the person's own events.
+      this._filterEventHandles = mode === PERSON_SCOPE_SELF ? null : new Set()
       fireEvent(this, 'grampsjs:error', {message: result.error})
     }
   }
@@ -278,6 +291,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._filterEventHandles = null
     this._filterPlaceHandles = null
     this._resetClickedState()
+    this._fetchPersonEvents()
     this._writeTimelineUrl()
   }
 
@@ -296,9 +310,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._personFilterMode = e.detail.value
     this._filterEventHandles = null
     this._resetClickedState()
-    if (this._personFilterMode !== PERSON_SCOPE_SELF) {
-      this._fetchRelationshipEvents()
-    }
+    this._fetchPersonEvents()
     this._writeTimelineUrl()
   }
 
@@ -331,11 +343,12 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
       return filterEventsByType(data, this._eventTypeFilter)
     }
     if (this._activeFilter.object_type === 'person') {
-      if (this._personFilterMode !== PERSON_SCOPE_SELF) {
-        if (!this._filterEventHandles) return []
+      if (this._filterEventHandles) {
         data = data.filter(e => this._filterEventHandles.has(e.handle))
         return filterEventsByType(data, this._eventTypeFilter)
       }
+      if (this._personFilterMode !== PERSON_SCOPE_SELF) return []
+      // The person's own events show until their family events have loaded.
       const obj = this._activeFilter.object
       const handles = new Set(obj?.event_ref_list?.map(r => r.ref) ?? [])
       data = data.filter(e => handles.has(e.handle))
@@ -518,7 +531,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
       if (object) this._activeFilter = {object_type: objectType, object}
     }
     if (this._activeFilter?.object_type === 'person') {
-      await this._fetchRelationshipEvents()
+      await this._fetchPersonEvents()
     } else if (this._activeFilter?.object_type === 'place') {
       await this._fetchEnclosedPlaces()
     }

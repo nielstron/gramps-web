@@ -6,9 +6,9 @@ import './GrampsjsEvents.js'
 import './GrampsjsGallery.js'
 import './GrampsjsIcon.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
-import {fireEvent} from '../util.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {mdiMapMarkerOff} from '@mdi/js'
+import {appUrl} from '../appUrl.js'
 
 export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
   static get styles() {
@@ -37,7 +37,7 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
 
         h4 {
           margin-top: 2px;
-          font-weight: 300;
+          font-weight: var(--grampsjs-font-weight-body);
           font-size: 15px;
         }
 
@@ -89,6 +89,18 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
     return `/api/places/${this.handle}?extend=all&profile=all&backlinks=true&locale=${lang}`
   }
 
+  // The place type, unless unknown, followed by the enclosing places
+  // eslint-disable-next-line class-methods-use-this
+  _renderSubtitle(place) {
+    const {profile} = place
+    const type = place.place_type === 'Unknown' ? '' : profile?.type
+    const parents = (profile?.parent_places ?? [])
+      .map(obj => obj.name)
+      .join(', ')
+    const subtitle = [type, parents].filter(Boolean).join(' · ')
+    return subtitle ? html`<h4>${subtitle}</h4>` : ''
+  }
+
   renderContent() {
     const place = this._data?.data
     if (!place) return ''
@@ -102,11 +114,7 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
       !(parseFloat(lat) === 0 && parseFloat(long) === 0)
     return html`
       <h2>${place.name?.value || place.title || this._('Place')}</h2>
-      ${place.profile?.parent_places?.length > 0
-        ? html`<h4>
-            ${place.profile.parent_places.map(obj => obj.name).join(', ')}
-          </h4>`
-        : ''}
+      ${this._renderSubtitle(place)}
       ${hasCoords
         ? ''
         : html`<p class="no-coords">
@@ -141,7 +149,7 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
           `
         : ''}
       <div class="right">
-        <md-text-button @click="${this._handleDetailClick}"
+        <md-text-button href="${appUrl(`/place/${place.gramps_id}`)}"
           >${this._('Show Details')}</md-text-button
         >
       </div>
@@ -156,11 +164,6 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
       <span class="skeleton skeleton-text" style="width:60%">&nbsp;</span>
       <span class="skeleton skeleton-text" style="width:80%">&nbsp;</span>
     `
-  }
-
-  _handleDetailClick() {
-    const id = this._data?.data?.gramps_id
-    if (id) fireEvent(this, 'nav', {path: `place/${id}`})
   }
 }
 

@@ -2,13 +2,18 @@
 Notes list view
 */
 
-import {html} from 'lit'
-import {GrampsjsViewObjectsBase} from './GrampsjsViewObjectsBase.js'
+import {
+  GrampsjsViewObjectsBase,
+  privacyColumn,
+  tagsColumn,
+} from './GrampsjsViewObjectsBase.js'
 import {prettyTimeDiffTimestamp} from '../util.js'
-import '../components/GrampsjsFilterText.js'
-import '../components/GrampsjsFilterType.js'
-import '../components/GrampsjsFilterTags.js'
-import '../components/GrampsjsFilterPrivate.js'
+import {
+  privacyFilter,
+  tagFilter,
+  textFilter,
+  typeFilter,
+} from '../filterDefinitions.js'
 
 export class GrampsjsViewNotes extends GrampsjsViewObjectsBase {
   constructor() {
@@ -18,13 +23,15 @@ export class GrampsjsViewNotes extends GrampsjsViewObjectsBase {
       {name: 'Gramps ID', key: 'grampsId', sortKey: 'gramps_id'},
       {name: 'Type', key: 'type', sortKey: 'type'},
       {name: 'Text', key: 'text', sortKey: 'text'},
+      tagsColumn,
+      privacyColumn,
       {name: 'Last changed', key: 'change', sortKey: 'change'},
     ]
   }
 
   // eslint-disable-next-line class-methods-use-this
   get _fetchUrl() {
-    return '/api/notes/?keys=gramps_id,type,text,change,handle'
+    return '/api/notes/?keys=gramps_id,type,text,change,handle,private,extended&extend=tag_list'
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -44,33 +51,19 @@ export class GrampsjsViewNotes extends GrampsjsViewObjectsBase {
       type: obj._(row.type),
       text: row?.text?.string,
       change: prettyTimeDiffTimestamp(row.change, this.appState.i18n.lang),
+      tags: row?.extended?.tags ?? [],
     }
     return formattedRow
   }
 
-  renderFilters() {
-    return html`
-      <grampsjs-filter-text
-        .appState="${this.appState}"
-        label="Text"
-        rule="MatchesRegexpOf"
-        .valueIndex=${0}
-        .numArgs=${1}
-      ></grampsjs-filter-text>
-
-      <grampsjs-filter-type
-        .appState="${this.appState}"
-        label="${this._('Note type:').replace(':', '')}"
-        typeName="note_types"
-      ></grampsjs-filter-type>
-
-      <grampsjs-filter-tags .appState="${this.appState}"></grampsjs-filter-tags>
-
-      <grampsjs-filter-private
-        .appState="${this.appState}"
-        rule="NotePrivate"
-      ></grampsjs-filter-private>
-    `
+  get filterDefinitions() {
+    const _ = s => this._(s)
+    return [
+      textFilter(_, {label: 'Text', rule: 'MatchesRegexpOf'}),
+      typeFilter(_, {label: 'Note type:', typeName: 'note_types'}),
+      tagFilter(_),
+      privacyFilter(_, {rule: 'NotePrivate'}),
+    ]
   }
 }
 

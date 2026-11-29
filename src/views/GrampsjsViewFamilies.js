@@ -2,12 +2,19 @@
 Families list view
 */
 
-import {html} from 'lit'
-import {GrampsjsViewObjectsBase} from './GrampsjsViewObjectsBase.js'
+import {
+  GrampsjsViewObjectsBase,
+  privacyColumn,
+  tagsColumn,
+} from './GrampsjsViewObjectsBase.js'
 import {prettyTimeDiffTimestamp, filterCounts} from '../util.js'
-import '../components/GrampsjsFilterProperties.js'
-import '../components/GrampsjsFilterTags.js'
-import '../components/GrampsjsFilterPrivate.js'
+import {
+  associationsFilter,
+  privacyFilter,
+  tagFilter,
+  textFilter,
+  typeFilter,
+} from '../filterDefinitions.js'
 
 export class GrampsjsViewFamilies extends GrampsjsViewObjectsBase {
   constructor() {
@@ -20,6 +27,8 @@ export class GrampsjsViewFamilies extends GrampsjsViewObjectsBase {
       {name: 'Marriage Date', key: 'marriageDate'},
       {name: 'Marriage place', key: 'marriagePlace', defaultVisible: false},
       {name: 'Number of Children', key: 'children', defaultVisible: false},
+      tagsColumn,
+      privacyColumn,
       {name: 'Last changed', key: 'change', sortKey: 'change'},
     ]
     this._objectsName = 'families'
@@ -32,7 +41,7 @@ export class GrampsjsViewFamilies extends GrampsjsViewObjectsBase {
   get _fetchUrl() {
     return `/api/families/?locale=${
       this.appState.i18n.lang || 'en'
-    }&profile=self&keys=gramps_id,profile,change,handle`
+    }&profile=self&keys=gramps_id,profile,change,handle,private,extended&extend=tag_list`
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -45,29 +54,21 @@ export class GrampsjsViewFamilies extends GrampsjsViewObjectsBase {
     return 'new_family'
   }
 
-  renderFilters() {
-    return html`
-      <grampsjs-filter-type
-        .appState="${this.appState}"
-        label="${this._('Relationship type:').replace(':', '')}"
-        typeName="family_relation_types"
-        rule="HasRelType"
-      ></grampsjs-filter-type>
-
-      <grampsjs-filter-properties
-        hasCount
-        .appState="${this.appState}"
-        .props="${filterCounts.families}"
-        label="${this._('Associations')}"
-      ></grampsjs-filter-properties>
-
-      <grampsjs-filter-tags .appState="${this.appState}"></grampsjs-filter-tags>
-
-      <grampsjs-filter-private
-        .appState="${this.appState}"
-        rule="FamilyPrivate"
-      ></grampsjs-filter-private>
-    `
+  get filterDefinitions() {
+    const _ = s => this._(s)
+    return [
+      textFilter(_, {label: 'Father', rule: 'SearchFatherName'}),
+      textFilter(_, {label: 'Mother', rule: 'SearchMotherName'}),
+      textFilter(_, {label: 'Child', rule: 'SearchChildName'}),
+      typeFilter(_, {
+        label: 'Relationship type:',
+        typeName: 'family_relation_types',
+        rule: 'HasRelType',
+      }),
+      associationsFilter(_, filterCounts.families),
+      tagFilter(_),
+      privacyFilter(_, {rule: 'FamilyPrivate'}),
+    ]
   }
 
   get canAdd() {
@@ -90,6 +91,7 @@ export class GrampsjsViewFamilies extends GrampsjsViewObjectsBase {
       marriagePlace: row?.profile?.marriage?.place_name,
       children: row?.profile?.children?.length,
       change: prettyTimeDiffTimestamp(row.change, this.appState.i18n.lang),
+      tags: row?.extended?.tags ?? [],
     }
   }
 }

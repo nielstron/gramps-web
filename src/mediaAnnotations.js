@@ -1,10 +1,13 @@
 import {
-  arrayEqual,
+  addMediaRegion,
+  endpointToObjectClass,
   normalizeRect,
   objectTypeToEndpoint,
-  getNameFromProfile,
+  removeMediaRegion,
+  replaceMediaRegion,
 } from './util.js'
 
+// People linked to an image, suggested first when linking one of its regions
 export function linkedPeople(data) {
   const profiles = data?.profile?.references?.person || []
   return (data?.extended?.backlinks?.person || []).map((person, index) => ({
@@ -14,72 +17,111 @@ export function linkedPeople(data) {
   }))
 }
 
-export function mediaRectangles(data) {
-  const profiles = data?.profile?.references || {}
-  return Object.entries(data?.extended?.backlinks || {})
-    .flatMap(([type, people]) =>
-      people.map((person, index) => ({
-        rect: person.media_list?.find(ref => ref.ref === data.handle)?.rect,
-        type,
-        label: getNameFromProfile(profiles[type]?.[index] || {}, type),
-        grampsId: person.gramps_id,
-        handle: person.handle,
-      }))
-    )
-    .filter(person => person.rect?.length > 0)
+// Whether an object references a region of an image
+export function hasMediaRegion(obj, mediaHandle) {
+  return (obj?.media_list || []).some(
+    ref => ref.ref === mediaHandle && ref.rect?.length > 0
+  )
 }
 
-export async function linkFace(
+function objectUrl(objType, objHandle) {
+  return `/api/${objectTypeToEndpoint[objType]}/${objHandle}`
+}
+
+// Links a region of an image to an object. A reference of the object to the
+// whole image takes the region, keeping its position in the media list and
+// its citations, notes and privacy; otherwise the region is added as another
+// reference. A region linked to another object before is then unlinked from
+// it. With onlyIfUnannotated, only an object that references the image but
+// none of its regions is changed.
+export async function linkRegion(
   appState,
   {
-    personHandle,
+    objHandle,
+    objType,
     mediaHandle,
     rect,
     oldHandle,
     oldType,
+    oldRect,
     onlyIfUnannotated = false,
   }
 ) {
+  if (oldHandle === objHandle && oldType === objType) {
+    // the region is linked to this object already
+    return {data: null}
+  }
   const normalized = normalizeRect(rect)
-  if (!normalized) return {error: 'Invalid face rectangle coordinates'}
-  const url = `/api/people/${personHandle}`
+  if (!normalized) return {error: 'Invalid region coordinates'}
+  const url = objectUrl(objType, objHandle)
   const response = await appState.apiGet(url)
   if (!('data' in response)) return response
-  const person = response.data
-  const existing = person.media_list.find(ref => ref.ref === mediaHandle)
-  if (onlyIfUnannotated && (!existing || existing.rect?.length)) return response
-  const reference = {...existing, ref: mediaHandle, rect: normalized}
-  const media = existing
-    ? person.media_list.map(ref => (ref === existing ? reference : ref))
-    : [...person.media_list, reference]
-  const result = await appState.apiPut(url, {
-    ...person,
-    _class: 'Person',
-    media_list: media,
-  })
-  if (!('data' in result)) return result
-  if (oldHandle && oldHandle !== personHandle) {
-    return unlinkFace(appState, {
-      objHandle: oldHandle,
-      objType: oldType,
-      mediaHandle,
-      rect,
-    })
+  const obj = response.data
+  const mediaList = obj.media_list || []
+  if (
+    onlyIfUnannotated &&
+    (!mediaList.some(ref => ref.ref === mediaHandle) ||
+      hasMediaRegion(obj, mediaHandle))
+  ) {
+    return {data: null}
   }
-  return result
+  const wholeImage = mediaList.findIndex(
+    ref => ref.ref === mediaHandle && !(ref.rect?.length > 0)
+  )
+  const result = await appState.apiPut(url, {
+    ...obj,
+    _class: endpointToObjectClass[objectTypeToEndpoint[objType]],
+    media_list:
+      wholeImage === -1
+        ? addMediaRegion(mediaList, mediaHandle, normalized)
+        : mediaList.map((ref, index) =>
+            index === wholeImage ? {...ref, rect: normalized} : ref
+          ),
+  })
+  if (!('data' in result) || !oldHandle) return result
+  return unlinkRegion(appState, {
+    objHandle: oldHandle,
+    objType: oldType,
+    mediaHandle,
+    rect: oldRect,
+  })
 }
 
-export async function unlinkFace(
+// Moves a linked region of an image to a new rectangle
+export async function updateRegion(
   appState,
-  {objHandle, objType, mediaHandle, rect}
+  {objHandle, objType, mediaHandle, oldRect, rect}
 ) {
-  const url = `/api/${objectTypeToEndpoint[objType]}/${objHandle}`
+  const normalized = normalizeRect(rect)
+  if (!normalized) return {error: 'Invalid region coordinates'}
+  const url = objectUrl(objType, objHandle)
   const response = await appState.apiGet(url)
   if (!('data' in response)) return response
   return appState.apiPut(url, {
     ...response.data,
-    media_list: response.data.media_list.filter(
-      ref => ref.ref !== mediaHandle || !arrayEqual(ref.rect, rect)
+    media_list: replaceMediaRegion(
+      response.data.media_list || [],
+      mediaHandle,
+      oldRect,
+      normalized
+    ),
+  })
+}
+
+// Removes the references of an object to a region of an image
+export async function unlinkRegion(
+  appState,
+  {objHandle, objType, mediaHandle, rect}
+) {
+  const url = objectUrl(objType, objHandle)
+  const response = await appState.apiGet(url)
+  if (!('data' in response)) return response
+  return appState.apiPut(url, {
+    ...response.data,
+    media_list: removeMediaRegion(
+      response.data.media_list || [],
+      mediaHandle,
+      rect
     ),
   })
 }

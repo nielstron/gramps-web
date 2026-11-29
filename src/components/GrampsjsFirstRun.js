@@ -1,8 +1,7 @@
 import {html, css, LitElement} from 'lit'
 
-import '@material/mwc-button'
-import '@material/mwc-textfield'
-import '@material/mwc-circular-progress'
+import '@material/web/button/filled-button.js'
+import '@material/web/textfield/outlined-text-field.js'
 
 import {mdiCheckCircle} from '@mdi/js'
 import {sharedStyles} from '../SharedStyles.js'
@@ -22,15 +21,6 @@ const STATE_INITIAL = 0
 const STATE_READY = 1
 const STATE_PROGRESS = 2
 const STATE_DONE = 3
-
-const CONFIG_KEYS = {
-  '#email_host': 'EMAIL_HOST',
-  '#email_port': 'EMAIL_PORT',
-  '#email_user': 'EMAIL_HOST_USER',
-  '#email_pw': 'EMAIL_HOST_PASSWORD',
-  '#email_from': 'DEFAULT_FROM_EMAIL',
-  '#base_url': 'BASE_URL',
-}
 
 // True once the confirmation has been typed into and differs from the password.
 // An empty confirmation reports nothing; `required` already covers it.
@@ -52,7 +42,7 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
           padding: 3em 1.5em;
         }
 
-        mwc-textfield {
+        md-outlined-text-field {
           width: 100%;
           margin-bottom: 0.7em;
         }
@@ -77,9 +67,13 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
         }
 
         .progress {
-          position: relative;
-          top: 0.2em;
-          margin-left: 0.5em;
+          display: flex;
+          align-items: center;
+          gap: 0.5em;
+        }
+
+        .progress grampsjs-progress-indicator {
+          display: flex;
         }
       `,
     ]
@@ -89,10 +83,8 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
     return {
       token: {type: String},
       stateUser: {type: Number},
-      stateConfig: {type: Number},
       stateTree: {type: Number},
       _errorUser: {type: String},
-      _errorConfig: {type: String},
       _errorTree: {type: String},
       _tree: {type: String},
       _hasTree: {type: Boolean},
@@ -103,10 +95,8 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.token = ''
     this.stateUser = STATE_INITIAL
-    this.stateConfig = STATE_INITIAL
     this.stateTree = STATE_INITIAL
     this._errorUser = ''
-    this._errorConfig = ''
     this._errorTree = ''
     this._tree = ''
     // True once the owner's login token carries a tree claim, which is the
@@ -153,49 +143,44 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
 
           <p>${this._('Enter the details for the admin user.')}</p>
 
-          <mwc-textfield
+          <md-outlined-text-field
             @input="${this.checkValidity}"
-            outlined
             required
             autocapitalize="off"
             id="username"
             label="${this._('Username')}"
             type="text"
-          ></mwc-textfield>
-          <mwc-textfield
+          ></md-outlined-text-field>
+          <md-outlined-text-field
             @input="${this._handlePasswordInput}"
-            outlined
             required
             autocapitalize="off"
             id="password"
             label="${this._('Password')}"
             type="password"
-          ></mwc-textfield>
-          <mwc-textfield
+          ></md-outlined-text-field>
+          <md-outlined-text-field
             @input="${this._handlePasswordInput}"
-            outlined
             required
             autocapitalize="off"
             id="password2"
             label="${this._('Confirm Password')}"
             type="password"
-          ></mwc-textfield>
-          <mwc-textfield
+          ></md-outlined-text-field>
+          <md-outlined-text-field
             @input="${this.checkValidity}"
-            outlined
             required
             autocapitalize="off"
             id="email"
-            label="${this._('E-mail')}"
+            label="${this._('E-mail address')}"
             type="email"
-          ></mwc-textfield>
-          <mwc-textfield
+          ></md-outlined-text-field>
+          <md-outlined-text-field
             @input="${this.checkValidity}"
-            outlined
             id="full_name"
-            label="${this._('Full Name')}"
+            label="${this._('Full name')}"
             type="text"
-          ></mwc-textfield>
+          ></md-outlined-text-field>
 
           ${this._tree
             ? ''
@@ -206,94 +191,22 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
                     'Choose a name for your family tree. You can change this later.'
                   )}
                 </p>
-                <mwc-textfield
-                  outlined
+                <md-outlined-text-field
                   id="tree_name"
                   label="${this._('Tree name')}"
                   type="text"
                   value="${this._('My Family Tree')}"
-                ></mwc-textfield>
+                ></md-outlined-text-field>
               `}
-          ${this._tree
-            ? ''
-            : html`
-                <h3>
-                  ${this._('E-mail settings')}
-                  ${this.stateConfig !== STATE_INITIAL
-                    ? html`
-                        <span class="icon">
-                          ${renderIcon(
-                            mdiCheckCircle,
-                            'var(--grampsjs-alert-success-font-color)'
-                          )}
-                        </span>
-                      `
-                    : ''}
-                </h3>
-
-                <p>
-                  ${this._(
-                    'Optionally, enter existing IMAP credentials to enable e-mail notifications required e.g. for user registration.'
-                  )}
-                </p>
-
-                <mwc-textfield
-                  @input="${this.checkValidity}"
-                  outlined
-                  id="email_host"
-                  label="${this._('SMTP host')}"
-                  type="text"
-                ></mwc-textfield>
-                <mwc-textfield
-                  @input="${this.checkValidity}"
-                  outlined
-                  id="email_port"
-                  label="${this._('SMTP port')}"
-                  type="text"
-                  pattern="[0-9]+"
-                ></mwc-textfield>
-                <mwc-textfield
-                  @input="${this.checkValidity}"
-                  outlined
-                  id="email_user"
-                  label="${this._('SMTP user')}"
-                  type="text"
-                ></mwc-textfield>
-                <mwc-textfield
-                  @input="${this.checkValidity}"
-                  outlined
-                  id="email_pw"
-                  label="${this._('SMTP password')}"
-                  type="password"
-                ></mwc-textfield>
-                <mwc-textfield
-                  @input="${this.checkValidity}"
-                  outlined
-                  id="email_from"
-                  label="${this._('From address')}"
-                  type="email"
-                ></mwc-textfield>
-                <mwc-textfield
-                  @input="${this.checkValidity}"
-                  outlined
-                  id="base_url"
-                  label="${this._('Gramps Web base URL')}"
-                  type="url"
-                  placeholder="https://grampsweb.mydomain.com"
-                ></mwc-textfield>
-              `}
-
           <h3>${this._('Submit')}</h3>
 
-          <mwc-button
-            raised
-            label="${this._('Submit')}"
-            type="submit"
+          <md-filled-button
             @click="${this._submit}"
             ?disabled=${this.stateUser !== STATE_READY &&
             this.stateUser !== STATE_ERROR}
           >
-          </mwc-button>
+            ${this._('Submit')}
+          </md-filled-button>
 
           <p>
             ${this._showProgress(
@@ -308,30 +221,17 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
                   this.stateTree,
                   this._errorTree
                 )}
-            ${this._tree
-              ? ''
-              : this._showProgress(
-                  this._('Storing configuration'),
-                  this.stateConfig,
-                  this._errorConfig
-                )}
           </p>
 
           <div
             style="visibility:${this.stateUser === STATE_DONE &&
-            (this._tree || this._hasTree || this.stateTree === STATE_DONE) &&
-            this.stateConfig !== STATE_PROGRESS
+            (this._tree || this._hasTree || this.stateTree === STATE_DONE)
               ? 'visible'
               : 'hidden'};"
           >
-            <mwc-button
-              raised
-              label="start"
-              type="submit"
-              id="start-btn"
-              @click="${this._done}"
-            >
-            </mwc-button>
+            <md-filled-button id="start-btn" @click="${this._done}">
+              ${this._('Get started')}
+            </md-filled-button>
           </div>
         </div>
       </div>
@@ -342,9 +242,8 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
   _showProgress(text, status, message) {
     const progress = status === STATE_DONE ? 1 : -1
     return html`
-      <br />
-      ${text}
       <span class="progress">
+        ${text}
         <grampsjs-progress-indicator
           ?open="${status !== STATE_INITIAL && status !== STATE_READY}"
           ?error="${status === STATE_ERROR}"
@@ -374,16 +273,6 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
 
     if (!this._tree && !this._hasTree) {
       await this._submitTree()
-      if (this.stateTree === STATE_ERROR) {
-        return
-      }
-    }
-
-    if (this.stateConfig === STATE_READY) {
-      await this._submitConfig()
-      if (this.stateConfig !== STATE_ERROR) {
-        this.stateConfig = STATE_DONE
-      }
     }
   }
 
@@ -445,28 +334,6 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
     this.stateTree = STATE_DONE
   }
 
-  async _submitConfig() {
-    this.stateConfig = STATE_PROGRESS
-    for (const elId of Object.keys(CONFIG_KEYS)) {
-      const key = CONFIG_KEYS[elId]
-      const value = this.shadowRoot.querySelector(elId)
-      if (value && value?.value) {
-        // eslint-disable-next-line no-await-in-loop
-        await this._submitConfigSingle(key, value.value)
-      }
-    }
-  }
-
-  async _submitConfigSingle(key, value) {
-    const res = await this.appState.apiPut(`/api/config/${key}/`, {
-      value,
-    })
-    if ('error' in res) {
-      this.stateConfig = STATE_ERROR
-      this._errorConfig = res.error || ''
-    }
-  }
-
   _done() {
     fireEvent(this, 'firstrun:done')
   }
@@ -476,14 +343,6 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
       this.stateUser = STATE_READY
     } else if (this.stateUser === STATE_READY && !this._checkValidityUser()) {
       this.stateUser = STATE_INITIAL
-    }
-    if (this.stateConfig === STATE_INITIAL && this._checkValidityConfig()) {
-      this.stateConfig = STATE_READY
-    } else if (
-      this.stateConfig === STATE_READY &&
-      !this._checkValidityConfig()
-    ) {
-      this.stateConfig = STATE_INITIAL
     }
   }
 
@@ -499,30 +358,6 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
         password2?.validity?.valid &&
         fullName?.validity?.valid &&
         email?.validity?.valid) ||
-      false
-    )
-  }
-
-  _checkValidityConfig() {
-    const host = this.shadowRoot.getElementById('email_host')
-    const port = this.shadowRoot.getElementById('email_port')
-    const user = this.shadowRoot.getElementById('email_user')
-    const pw = this.shadowRoot.getElementById('email_pw')
-    const from = this.shadowRoot.getElementById('email_from')
-    const url = this.shadowRoot.getElementById('base_url')
-    return (
-      (host?.validity?.valid &&
-        host?.value &&
-        port?.validity?.valid &&
-        port?.value &&
-        user?.validity?.valid &&
-        user?.value &&
-        pw?.validity?.valid &&
-        pw?.value &&
-        from?.validity?.valid &&
-        from?.value &&
-        url?.validity?.valid &&
-        url?.value) ||
       false
     )
   }

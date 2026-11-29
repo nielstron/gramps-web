@@ -5,6 +5,7 @@ import './GrampsjsFormEditName.js'
 import './GrampsjsObjectForm.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {sharedStyles} from '../SharedStyles.js'
+import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 
 export class GrampsjsName extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -42,6 +43,7 @@ export class GrampsjsName extends GrampsjsAppStateMixin(LitElement) {
     return html`
       <h4>
         ${this.index ? `${this.index}. ` : ''}${this._(this.data.type)}
+        ${renderPrivacyIcon(rowPrivacy(this.data), this.appState)}
         ${this.preferred
           ? html`<span class="preferred">(${this._('Preferred')})</span>`
           : ''}

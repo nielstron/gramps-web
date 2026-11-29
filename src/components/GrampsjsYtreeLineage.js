@@ -6,28 +6,71 @@ import '@material/web/iconbutton/filled-tonal-icon-button.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {YtreeLineageChart} from '../charts/YtreeLineageChart.js'
-import {personDisplayName} from '../util.js'
+import {fireEvent, personDisplayName} from '../util.js'
 import {getImageUrl} from '../charts/util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
 import {toIntlLocale} from '../locale.js'
 
-class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
+// The page of a clade in the YFull tree, which the lineage comes from
+export const yfullCladeUrl = name =>
+  `https://yfull.com/tree/${encodeURIComponent(name)}`
+
+const birthYear = person =>
+  person?.extended?.events?.[person?.birth_ref_index]?.date?.year
+
+// Returns the handle of the father in the first parent family where the
+// person is the father's birth child, who passed on the Y chromosome
+export function biologicalFatherHandle(person) {
+  const family = (person?.extended?.parent_families ?? []).find(
+    ({father_handle: father, child_ref_list: childRefs}) => {
+      const childRef = (childRefs ?? []).find(ref => ref.ref === person.handle)
+      return father && (childRef?.frel || 'Birth') === 'Birth'
+    }
+  )
+  return family?.father_handle ?? null
+}
+
+export class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       sharedStyles,
       css`
+        /* centred on the boxes, which start 20 units into the 370 unit wide
+           chart and are 250 wide; a share of the width, so it stays centred
+           when the chart shrinks on narrow screens */
         .expand-button {
           position: absolute;
           top: -5px;
-          left: 145px;
+          left: calc(145 / 370 * 100%);
           transform: translateX(-50%);
           z-index: 1;
         }
 
         .container {
           position: relative;
+          width: max-content;
+          max-width: 100%;
           padding-top: 40px;
+        }
+
+        svg {
+          display: block;
+          max-width: 100%;
+          height: auto;
+        }
+
+        svg a.box-link:hover rect {
+          fill: var(--grampsjs-body-font-color-10);
+        }
+
+        svg a.box-link:focus {
+          outline: none;
+        }
+
+        svg a.box-link:focus-visible rect {
+          stroke: var(--md-sys-color-secondary);
+          stroke-width: 3px;
         }
 
         md-filled-tonal-icon-button {
@@ -44,6 +87,7 @@ class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
       data: {type: Array},
       person: {type: Object},
       expanded: {type: Boolean},
+      _ancestors: {state: true},
     }
   }
 
@@ -52,6 +96,8 @@ class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
     this.data = []
     this.person = {}
     this.expanded = false
+    this._ancestors = []
+    this._ancestorSeq = 0
   }
 
   _formatNGenerations(nGen) {
@@ -66,7 +112,9 @@ class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
       let year = Math.round(2000 - Number(yearBeforePresentString))
       if (Number.isNaN(year)) return ''
       if (year < 0) year += 1
-      const date = new Date(Date.UTC(year, 0, 1))
+      // Date.UTC would read years 0 to 99 as 1900 to 1999
+      const date = new Date(0)
+      date.setUTCFullYear(year, 0, 1)
       const options = {year: 'numeric', ...(year <= 0 && {era: 'short'})}
       const formatter = new Intl.DateTimeFormat(toIntlLocale(locale), options)
       return formatter.format(date)
@@ -82,6 +130,7 @@ class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
         name: clade.name,
         year: `≈ ${formatYear(clade.age_info?.formed ?? '')}`,
         connectorText: '',
+        url: yfullCladeUrl(clade.name),
       })
       // connectorText for next connector
       if (i < dataToProcess.length - 1) {
@@ -128,32 +177,72 @@ class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
         mrcaAdded = true
       }
     }
-    // person box
-    const birthYear =
-      this.person?.extended?.events?.[this.person?.birth_ref_index]?.date?.year
-    result.push({
-      name: personDisplayName(this.person),
-      year: `${birthYear || ''}`,
-      connectorText: '',
-      person: this.person,
+    // boxes of the documented paternal line, oldest first, and the person
+    const lastCladeIndex = result.length - 1
+    const people = [...this._ancestors].reverse().concat(this.person)
+    people.forEach((person, i) => {
+      result.push({
+        name: personDisplayName(person),
+        year: `${birthYear(person) || ''}`,
+        connectorText: '',
+        documented: i < people.length - 1,
+        person,
+      })
     })
 
-    // Add connector text from next-to-last box to person box
-    if (result.length >= 2) {
-      const nextToLastIndex = result.length - 2
+    // generations from the last clade to the oldest documented ancestor,
+    // counted from the oldest person with a known birth year
+    if (lastCladeIndex >= 0) {
       const lastClade = this.data[this.data.length - 1]
-      const lastCladeYear = mrcaAdded
-        ? lastClade?.age_info?.most_recent_common_ancestor
-        : lastClade?.age_info?.formed
-      if (lastCladeYear && birthYear) {
-        const nGen = Math.round(
-          Math.abs(Number(lastCladeYear) - Number(birthYear)) / 20
-        )
-        result[nextToLastIndex].connectorText = this._formatNGenerations(nGen)
+      // clade ages are in years before 2000, birth years are calendar years
+      const lastCladeYbp = Number(
+        mrcaAdded
+          ? lastClade?.age_info?.most_recent_common_ancestor
+          : lastClade?.age_info?.formed
+      )
+      const datedIndex = people.findIndex(person => birthYear(person))
+      if (lastCladeYbp > 0 && datedIndex >= 0) {
+        const years =
+          Number(birthYear(people[datedIndex])) - (2000 - lastCladeYbp)
+        const nGen = Math.max(0, Math.round(years / 20) - datedIndex)
+        result[lastCladeIndex].connectorText = this._formatNGenerations(nGen)
       }
     }
 
     return result
+  }
+
+  willUpdate(changed) {
+    if (changed.has('person')) {
+      this._ancestors = []
+      this._fetchPaternalAncestors()
+    }
+  }
+
+  // Loads the documented paternal line of the person, father first
+  async _fetchPaternalAncestors() {
+    this._ancestorSeq += 1
+    const seq = this._ancestorSeq
+    const ancestors = []
+    const visited = new Set()
+    let handle = this.person?.handle
+    if (!handle) return
+    while (handle && !visited.has(handle) && ancestors.length < 100) {
+      visited.add(handle)
+      // each generation needs the father found in the previous one
+      // eslint-disable-next-line no-await-in-loop
+      const res = await this.appState.apiGet(
+        `/api/people/${handle}?extend=event_ref_list,parent_family_list`
+      )
+      if (seq !== this._ancestorSeq) return
+      if ('error' in res) {
+        fireEvent(this, 'grampsjs:error', {message: res.error})
+        break
+      }
+      if (handle !== this.person.handle) ancestors.push(res.data)
+      handle = biologicalFatherHandle(res.data)
+    }
+    this._ancestors = ancestors
   }
 
   render() {
@@ -163,11 +252,13 @@ class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
     if (chartData.length > 0) {
       svgNode = YtreeLineageChart(chartData, {
         getImageUrl: d => getImageUrl(d?.person || {}, 100),
+        onClick: d =>
+          fireEvent(this, 'nav', {path: `person/${d.person.gramps_id}`}),
       })
     }
 
-    // Only show expand button if there are more than 4 items total (3 clades + person)
-    const showExpandButton = this.data.length > 3
+    // Collapsed, only the last 2 clades are shown
+    const showExpandButton = this.data.length > 2
 
     return html`
       <div class="container">

@@ -11,7 +11,8 @@ describe('search summary projection', () => {
     }
     view._objectTypes = {person: true}
 
-    await view._fetchData('*', 1)
+    view._query = '*'
+    await view._executeSearch()
 
     expect(view.appState.apiGet).toHaveBeenCalledWith(
       '/api/search/?query=*&locale=de&summary=1&page=1&pagesize=20&type=person'

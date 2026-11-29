@@ -11,6 +11,7 @@ import './GrampsjsObjectLink.js'
 import './GrampsjsFormEditFamily.js'
 import './GrampsjsFormPersonRef.js'
 import {GrampsjsObject} from './GrampsjsObject.js'
+import {getSymbols} from '../symbols.js'
 
 export class GrampsjsFamily extends GrampsjsObject {
   static get styles() {
@@ -21,11 +22,6 @@ export class GrampsjsFamily extends GrampsjsObject {
           .parent-dates {
             display: block;
             font-size: 0.85em;
-          }
-
-          .sym {
-            font-weight: bold;
-            color: var(--grampsjs-body-font-color-35);
           }
 
           .parent-row {
@@ -97,6 +93,10 @@ export class GrampsjsFamily extends GrampsjsObject {
     const divorce = this.data?.profile?.divorce
     const hasMarriage = marriage?.date || marriage?.place
     const hasDivorce = divorce && Object.keys(divorce).length > 0
+    const {marriageSymbol, divorceSymbol} = getSymbols(
+      this.appState.settings,
+      s => this._(s)
+    )
     if (!relType && !hasMarriage && !hasDivorce && !this.edit) {
       return ''
     }
@@ -109,7 +109,7 @@ export class GrampsjsFamily extends GrampsjsObject {
               ${relType || ''}
               ${hasMarriage
                 ? html`<span class="parent-dates">
-                    <span class="sym">⚭</span>
+                    <span class="sym">${marriageSymbol}</span>
                     ${formatDateString(marriage.date)}
                     ${marriage.place
                       ? `${this._('in')} ${
@@ -120,7 +120,7 @@ export class GrampsjsFamily extends GrampsjsObject {
                 : ''}
               ${hasDivorce
                 ? html`<span class="parent-dates">
-                    <span class="sym">⚮</span>
+                    <span class="sym">${divorceSymbol}</span>
                     ${formatDateString(divorce.date)}
                     ${divorce.place ? `${this._('in')} ${divorce.place}` : ''}
                   </span>`
@@ -154,6 +154,9 @@ export class GrampsjsFamily extends GrampsjsObject {
     const birthDate = formatDateString(profile?.birth?.date)
     const deathDate = formatDateString(profile?.death?.date)
     const canAdd = this.appState?.permissions?.canAdd
+    const {birthSymbol, deathSymbol} = getSymbols(this.appState.settings, s =>
+      this._(s)
+    )
 
     return html`
       <dl>
@@ -171,11 +174,13 @@ export class GrampsjsFamily extends GrampsjsObject {
                     ${birthDate || deathDate
                       ? html`<span class="parent-dates">
                           ${birthDate
-                            ? html`<span class="sym">∗</span> ${birthDate}`
+                            ? html`<span class="sym">${birthSymbol}</span>
+                                ${birthDate}`
                             : ''}
                           ${birthDate && deathDate ? ' ' : ''}
                           ${deathDate
-                            ? html`<span class="sym">†</span> ${deathDate}`
+                            ? html`<span class="sym">${deathSymbol}</span>
+                                ${deathDate}`
                             : ''}
                         </span>`
                       : ''}`

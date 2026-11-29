@@ -2,19 +2,24 @@ import {html, css} from 'lit'
 import '@material/web/progress/circular-progress.js'
 
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
-import './GrampsjsRectContainer.js'
 import './GrampsjsRect.js'
-import {fireEvent, arrayEqual, normalizeRect} from '../util.js'
+import {
+  apiVersionAtLeast,
+  fireEvent,
+  normalizeRect,
+  rectOverlap,
+} from '../util.js'
 
+// Faces detected in an image, as suggested regions. Meant to be placed inside
+// the grampsjs-rect-container that holds the image. While detecting, a status
+// is shown in the corner of the image.
 export class GrampsjsFaces extends GrampsjsConnectedComponent {
   static get styles() {
     return [
       super.styles,
       css`
-        :host {
-          display: block;
-          position: relative;
-        }
+        /* positioned relative to the enclosing rect container, like the
+           rectangles */
         .status {
           position: absolute;
           top: 8px;
@@ -39,43 +44,35 @@ export class GrampsjsFaces extends GrampsjsConnectedComponent {
   }
 
   renderLoading() {
-    // Keep the image's slot mounted while only the detection data loads.
-    return this.renderContent()
+    return html`<div class="status" role="status">
+      <md-circular-progress indeterminate></md-circular-progress>
+      ${this._('Detecting faces…')}
+    </div>`
   }
 
   renderContent() {
-    return html`
-      <grampsjs-rect-container .appState="${this.appState}">
-        <slot></slot>
-        ${this.rectHidden
-          ? ''
-          : this._getFaces().map(obj =>
-              arrayEqual(obj, this.selectedRect) ||
-              this.deletedRects.some(el => arrayEqual(obj, el))
-                ? ''
-                : html`
-                    <grampsjs-rect
-                      muted
-                      .rect="${obj}"
-                      label="?"
-                      target=""
-                      @click="${() => this._handleRectClick(obj)}"
-                    >
-                    </grampsjs-rect>
-                  `
-            )}
-      </grampsjs-rect-container>
-      ${this.loading
-        ? html`<div class="status" role="status">
-            <md-circular-progress indeterminate></md-circular-progress>
-            ${this._('Detecting faces…')}
-          </div>`
-        : ''}
-    `
+    if (this.rectHidden) {
+      return ''
+    }
+    return this._getFaces()
+      .filter(
+        face => !this.hiddenRects.some(rect => rectOverlap(face, rect) > 0.5)
+      )
+      .map(
+        face => html`
+          <grampsjs-rect
+            muted
+            .rect="${face}"
+            target=""
+            @rect:clicked="${e => this._handleRectClick(e, face)}"
+          >
+          </grampsjs-rect>
+        `
+      )
   }
 
   handleUpdateStaleData() {
-    // Person annotations do not change the image pixels or detected faces.
+    // Region annotations do not change the image pixels or detected faces.
     // Refresh only when the handle or file checksum changes.
   }
 
@@ -84,8 +81,10 @@ export class GrampsjsFaces extends GrampsjsConnectedComponent {
     if (changed.has('checksum') && !changed.has('handle')) this._updateData()
   }
 
+  // Ignores the response of a request that was superseded by a newer one
   async _updateData() {
-    const requestId = ++this._requestId
+    this._requestId += 1
+    const requestId = this._requestId
     const url = this.getUrl()
     this._oldUrl = url
     this.loading = true
@@ -111,14 +110,19 @@ export class GrampsjsFaces extends GrampsjsConnectedComponent {
     }
   }
 
-  _handleRectClick(obj) {
-    fireEvent(this, 'rect:selected', obj)
+  _handleRectClick(e, face) {
+    e.stopPropagation()
+    fireEvent(this, 'rect:selected', face)
   }
 
-  // slightly grow rectangles and make them rectangular
+  // Gramps Web API 3.24 and newer return head-sized rectangles, older
+  // versions tight face rectangles that are grown here
   _getFaces() {
     if (!this._data.data) {
       return []
+    }
+    if (apiVersionAtLeast(this.appState?.dbInfo, 3, 24)) {
+      return this._data.data.map(normalizeRect).filter(rect => rect !== null)
     }
     return this._data.data
       .map(rect => {
@@ -140,8 +144,8 @@ export class GrampsjsFaces extends GrampsjsConnectedComponent {
     return {
       handle: {type: String},
       checksum: {type: String},
-      selectedRect: {type: Array},
-      deletedRects: {type: Array},
+      // faces overlapping any of these are not shown
+      hiddenRects: {type: Array},
       rectHidden: {type: Boolean},
     }
   }
@@ -151,8 +155,7 @@ export class GrampsjsFaces extends GrampsjsConnectedComponent {
     this.handle = ''
     this.checksum = ''
     this._requestId = 0
-    this.selectedRect = []
-    this.deletedRects = []
+    this.hiddenRects = []
     this.rectHidden = false
     this.renderOnError = true // render even if face detection fails
   }

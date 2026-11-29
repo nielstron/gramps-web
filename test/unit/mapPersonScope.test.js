@@ -22,15 +22,15 @@ describe('map person scope', () => {
       apiGet: vi.fn().mockResolvedValue({data: person}),
       i18n: {lang: 'en'},
     }
-    view._selectedPerson = person
+    view._selection = {type: 'person', person, data: null, placeHandles: []}
     view._refreshPersonEventGroups = vi.fn()
     view._applyPlaceFilter = vi.fn()
     view._writeMapUrl = vi.fn()
     view._year = 1926
     view._yearSpan = 1000
-    await view._highlightPersonPlaces(person)
+    await view._highlightPersonPlaces(view._selection)
     expect(view._year).toBe(1926)
-    await view._highlightPersonPlaces(person, {focusBirth: true})
+    await view._highlightPersonPlaces(view._selection, {focusBirth: true})
     expect(view._year).toBe(1780)
     expect(view._yearStart).toBe(780)
     expect(view._yearEnd).toBe(2780)
@@ -48,10 +48,10 @@ describe('map person scope', () => {
         date: {calendar: 0, modifier: 0, dateval: [1, 1, 1820, false]},
       },
     ]
-    await view._highlightPersonPlaces(person, {focusBirth: true})
+    await view._highlightPersonPlaces(view._selection, {focusBirth: true})
     expect(view._year).toBe(1820)
     person.extended.events = []
-    await view._highlightPersonPlaces(person, {focusBirth: true})
+    await view._highlightPersonPlaces(view._selection, {focusBirth: true})
     expect(view._year).toBe(1820)
   })
   it('loads ancestor events without joining different people into one route', async () => {
@@ -71,7 +71,12 @@ describe('map person scope', () => {
     })
     const view = new GrampsjsViewMap()
     view.appState = {apiGet, i18n: {lang: 'en', strings: {}}}
-    view._selectedPerson = {gramps_id: 'I1', handle: 'root'}
+    view._selection = {
+      type: 'person',
+      person: {gramps_id: 'I1', handle: 'root'},
+      data: null,
+      placeHandles: [],
+    }
     view._dataEvents = [
       {handle: 'e1', date: {sortval: 1}, place: 'p1'},
       {handle: 'e2', date: {sortval: 2}, place: 'p2'},

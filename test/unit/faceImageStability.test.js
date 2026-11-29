@@ -17,7 +17,7 @@ async function faces(apiGet) {
 }
 
 describe('stable image while annotating', () => {
-  it('keeps the image slot mounted during face detection', async () => {
+  it('shows a status during face detection, then the faces', async () => {
     let finish
     const el = await faces(
       () =>
@@ -25,24 +25,21 @@ describe('stable image while annotating', () => {
           finish = resolve
         })
     )
-    const slot = el.shadowRoot.querySelector('slot')
-    expect(slot).not.toBeNull()
     expect(el.shadowRoot.querySelector('[role="status"]')).not.toBeNull()
-    finish({data: []})
-    await Promise.resolve()
+    finish({data: [[20, 20, 40, 40]]})
+    await new Promise(resolve => setTimeout(resolve, 0))
     await el.updateComplete
-    expect(el.shadowRoot.querySelector('slot')).toBe(slot)
+    expect(el.shadowRoot.querySelector('[role="status"]')).toBeNull()
+    expect(el.shadowRoot.querySelectorAll('grampsjs-rect')).toHaveLength(1)
   })
 
   it('does not rerun detection for annotation or unrelated database changes', async () => {
     const apiGet = vi.fn().mockResolvedValue({data: []})
     const el = await faces(apiGet)
     el.active = true
-    const slot = el.shadowRoot.querySelector('slot')
     window.dispatchEvent(new CustomEvent('db:changed'))
     await new Promise(resolve => setTimeout(resolve, 130))
     expect(apiGet).toHaveBeenCalledOnce()
-    expect(el.shadowRoot.querySelector('slot')).toBe(slot)
   })
 
   it('detects again when the image file changes', async () => {

@@ -1,9 +1,5 @@
-import '@material/mwc-button'
-import '@material/mwc-drawer'
 import '@material/web/progress/linear-progress.js'
-import '@material/mwc-snackbar'
-import '@material/mwc-textfield'
-import '@material/mwc-top-app-bar'
+import './dialogBackdrop.js'
 import '@material/web/button/filled-button.js'
 import {mdiLogout} from '@mdi/js'
 import {LitElement, css, html} from 'lit'
@@ -14,8 +10,11 @@ import {
   getAppearanceSettings,
   getTreeConfig,
   getTreeId,
+  getTreeFromToken,
+  isTreeMismatch,
+  clearMediaCaches,
   cleanOldDrafts,
-  TREE_CONFIG_APP_TITLE,
+  getTreeName,
   TREE_CONFIG_PRIMARY_COLOR,
   TREE_CONFIG_SECONDARY_COLOR,
 } from './api.js'
@@ -33,6 +32,7 @@ import {
 } from './util.js'
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
+import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {TreeUpdatesController} from './treeUpdates.js'
 import {treeUpdateSummary} from './treeUpdateSummary.js'
 import {appUrl, baseDir, parseAppPath} from './appUrl.js'
@@ -46,6 +46,10 @@ import {
   LOADING_STATE_NO_TREE,
   LOADING_STATE_READY,
   selectPreReadyView,
+  treeFromPath,
+  OBJECT_PAGES,
+  PAGE_TITLES,
+  pageTitleDetail,
 } from './routing.js'
 import './components/GrampsjsAppBar.js'
 import './components/GrampsjsDnaTabBar.js'
@@ -54,9 +58,14 @@ import './components/GrampsjsFirstRun.js'
 import './components/GrampsjsIcon.js'
 import './components/GrampsjsFormRegister.js'
 import './components/GrampsjsLogin.js'
-import './components/GrampsjsMainMenu.js'
+import {
+  DRAWER_EXPANDED,
+  DRAWER_MODAL,
+  DRAWER_RAIL,
+} from './components/GrampsjsNavDrawer.js'
 import './components/GrampsjsPages.js'
 import './components/GrampsjsTabBar.js'
+import './components/GrampsjsSnackbar.js'
 import './components/GrampsjsUndoTransaction.js'
 import './components/GrampsjsUpdateAvailable.js'
 import './components/GrampsjsUpgradeDb.js'
@@ -69,54 +78,6 @@ import {handleOIDCCallback, handleOIDCComplete} from './oidc.js'
 
 const MINIMUM_API_VERSION = '3.17.0'
 
-// Pages where the Gramps ID is used as the page title
-const OBJECT_PAGES = new Set([
-  'person',
-  'family',
-  'event',
-  'place',
-  'source',
-  'citation',
-  'repository',
-  'media',
-  'note',
-  'task',
-])
-
-// Map from route name to translatable title string
-const PAGE_TITLES = {
-  home: 'Home',
-  blog: 'Blog',
-  people: 'People',
-  families: 'Families',
-  events: 'Events',
-  places: 'Places',
-  sources: 'Sources',
-  citations: 'Citations',
-  repositories: 'Repositories',
-  notes: 'Notes',
-  medialist: 'Media',
-  map: 'Map',
-  tree: 'Family Tree',
-  'dna-matches': 'DNA',
-  'dna-chromosome': 'DNA',
-  ydna: 'DNA',
-  chat: 'Assistant',
-  recent: 'History',
-  bookmarks: '_Bookmarks',
-  tasks: 'Tasks',
-  notifications: 'Notifications',
-  tags: 'Tags',
-  export: 'Export',
-  reports: '_Reports',
-  report: '_Reports',
-  revisions: 'Revisions',
-  revision: 'Revisions',
-  search: 'Search',
-  settings: 'Settings',
-  anniversaries: 'Anniversaries',
-}
-
 export class GrampsJs extends LitElement {
   static get properties() {
     return {
@@ -125,6 +86,7 @@ export class GrampsJs extends LitElement {
       progress: {type: Boolean},
       _saving: {type: Boolean},
       _saveComplete: {type: Boolean},
+      _pageTitle: {state: true},
       loadingState: {type: Number},
       _homePersonDetails: {type: Object},
       _homePersonMissing: {type: Boolean},
@@ -132,8 +94,7 @@ export class GrampsJs extends LitElement {
       _shortcutPressed: {type: String},
       _firstRunToken: {type: String},
       _loadingStrings: {type: Boolean},
-      reindexNeeded: {type: Boolean},
-      _semanticIndexStale: {type: Boolean},
+      _drawerOpen: {type: Boolean},
       _treeUpdateNotice: {state: true},
     }
   }
@@ -145,18 +106,23 @@ export class GrampsJs extends LitElement {
     this._saving = false
     this._saveComplete = false
     this._saveCompleteTimer = null
+    // {page, pageId, title} reported by a view whose title comes from its data
+    this._pageTitle = null
     this.loadingState = LOADING_STATE_INITIAL
     this._homePersonDetails = {}
     this._homePersonMissing = false
     this._homePersonFetchingId = null
     this._homePersonLoadedId = null
+    this._historyPoller = new HistoryPoller(
+      (endpoint, options) => this.appState.apiGet(endpoint, options),
+      () => this.appState.auth.claims.sub
+    )
     this._showShortcuts = false
     this._shortcutPressed = ''
     this._firstRunToken = ''
     this._loadingStrings = false
-    this._reindexNeeded = false
-    this._semanticIndexStale = false
-    this._drawerWasOpen = false
+    this._searchIndexBuilding = false
+    this._drawerOpen = false
     this._metadataConfirmed = false
     this._treeUpdateNotice = ''
     this._treeUpdates = new TreeUpdatesController(this, {
@@ -191,7 +157,34 @@ export class GrampsJs extends LitElement {
       sharedStyles,
       css`
         :host {
-          height: 100%;
+          display: block;
+          min-height: 100%;
+          --grampsjs-app-bar-height: 64px;
+          --grampsjs-drawer-width: 256px;
+          --grampsjs-rail-width: 72px;
+          /* the height left below the app bar, for views that fill the window */
+          --grampsjs-content-height: calc(
+            100dvh - var(--grampsjs-app-bar-height)
+          );
+        }
+
+        @media (max-width: 599px) {
+          :host {
+            --grampsjs-app-bar-height: 56px;
+          }
+        }
+
+        .shell {
+          display: grid;
+          grid-template-columns: auto minmax(0, 1fr);
+          min-height: 100dvh;
+        }
+
+        /* the containing block for views that position elements absolutely,
+           such as the map's search box and time slider */
+        .content {
+          position: relative;
+          min-width: 0;
         }
 
         main {
@@ -200,7 +193,7 @@ export class GrampsJs extends LitElement {
 
         .tree-update-notice {
           position: fixed;
-          top: 76px;
+          top: calc(var(--grampsjs-app-bar-height) + 12px);
           right: 20px;
           z-index: 1300;
           max-width: min(340px, calc(100vw - 64px));
@@ -226,48 +219,10 @@ export class GrampsJs extends LitElement {
           display: block;
         }
 
-        mwc-drawer {
-          --mdc-drawer-width: 230px;
-          --mdc-typography-headline6-font-family: var(
-            --grampsjs-heading-font-family
-          );
-          --mdc-typography-headline6-font-weight: 400;
-          --mdc-typography-headline6-font-size: 19px;
-        }
-
-        mwc-drawer[open]:not([type='modal']) {
-          --mdc-top-app-bar-width: calc(100% - var(--mdc-drawer-width, 256px));
-        }
-
         md-linear-progress {
           --md-linear-progress-active-indicator-color: var(
             --grampsjs-color-page-loading-progress
           );
-        }
-
-        [slot='appContent'] md-linear-progress {
-          position: sticky;
-          top: 64px;
-          z-index: 4;
-          visibility: hidden;
-        }
-
-        @media (max-width: 599px) {
-          [slot='appContent'] md-linear-progress {
-            top: 56px;
-          }
-        }
-
-        [slot='appContent'] md-linear-progress.active {
-          visibility: visible;
-        }
-
-        #user-menu mwc-button {
-          margin: 0.5em 1em;
-        }
-
-        #app-title:first-letter {
-          text-transform: capitalize;
         }
 
         .center-xy {
@@ -320,7 +275,7 @@ export class GrampsJs extends LitElement {
           padding: 4px 6px;
           text-align: center;
           border: 1px solid var(--grampsjs-body-font-color-20);
-          color: var(--grampsjs-body-font-color-70);
+          color: var(--grampsjs-text-secondary-color);
           border-radius: 6px;
         }
 
@@ -337,27 +292,15 @@ export class GrampsJs extends LitElement {
             overflow: visible !important;
           }
 
-          mwc-drawer {
-            --mdc-drawer-width: 0px;
-            height: auto !important;
-            overflow: visible !important;
+          .shell {
+            display: block;
+            min-height: 0;
           }
 
-          [slot='appContent'] {
-            height: auto !important;
-            overflow: visible !important;
-          }
-
-          main {
-            height: auto !important;
-            overflow: visible !important;
-          }
-
-          grampsjs-main-menu,
+          grampsjs-nav-drawer,
           grampsjs-app-bar,
           grampsjs-tab-bar,
-          grampsjs-dna-tab-bar,
-          [slot='appContent'] md-linear-progress {
+          grampsjs-dna-tab-bar {
             display: none !important;
           }
         }
@@ -368,7 +311,10 @@ export class GrampsJs extends LitElement {
   render() {
     return html`
       ${this.renderContent()} ${this._renderKeyboardShortcuts()}
-      <mwc-snackbar id="app-snackbar" leading></mwc-snackbar>
+      <grampsjs-snackbar
+        id="app-snackbar"
+        .appState="${this.appState}"
+      ></grampsjs-snackbar>
       ${this._treeUpdateNotice
         ? html` <div
             class="tree-update-notice"
@@ -388,73 +334,27 @@ export class GrampsJs extends LitElement {
             >
           </div>`
         : ''}
-      ${this._reindexNeeded ? this._renderReindexSnackbar() : ''}
-      ${this._semanticIndexStale ? this._renderSemanticStaleSnackbar() : ''}
       <grampsjs-undo-transaction
         .appState="${this.appState}"
       ></grampsjs-undo-transaction>
-      <grampsjs-update-available>
-        <mwc-snackbar
-          leading
-          open
-          timeoutMs="-1"
-          labelText="${this._('A new version of the app is available.')}"
-        >
-          <mwc-button slot="action">${this._('Refresh')}</mwc-button>
-        </mwc-snackbar>
-      </grampsjs-update-available>
+      <grampsjs-update-available
+        @pwa-update-available="${this._handleUpdateAvailable}"
+      ></grampsjs-update-available>
       <grampsjs-object-preview
         .appState="${this.appState}"
       ></grampsjs-object-preview>
     `
   }
 
-  // eslint-disable-next-line class-methods-use-this
-  _renderReindexSnackbar() {
-    return html`<mwc-snackbar
-      id="reindex-snackbar"
-      leading
-      open
-      timeoutMs="-1"
-      labelText="${this._('The search index needs to be rebuilt.')}"
-    >
-      ${this.appState.permissions.canManageUsers
-        ? html`
-            <mwc-button slot="action" @click="${this._handleReindexButton}"
-              >${this._('Settings')}</mwc-button
-            >
-          `
-        : ''}
-      ></mwc-snackbar
-    >`
-  }
-
-  _handleReindexButton(e) {
-    fireEvent(this, 'nav', {path: 'settings/administration'})
-    e.preventDefault()
-    e.stopPropagation()
-  }
-
-  // eslint-disable-next-line class-methods-use-this
-  _renderSemanticStaleSnackbar() {
-    return html`<mwc-snackbar
-      id="semantic-stale-snackbar"
-      leading
-      open
-      timeoutMs="-1"
-      labelText="${this._(
-        'The semantic search index is out of date. A full reindex is required.'
-      )}"
-    >
-      ${this.appState.permissions.canManageUsers
-        ? html`
-            <mwc-button slot="action" @click="${this._handleReindexButton}"
-              >${this._('Settings')}</mwc-button
-            >
-          `
-        : ''}
-      ></mwc-snackbar
-    >`
+  // Reloads the metadata once the search index task of a build has finished,
+  // so that it no longer reports the build
+  _handleTaskDone(e) {
+    if (
+      this._searchIndexBuilding &&
+      e.detail?.status?.taskName === 'searchReindexFull'
+    ) {
+      this._loadDbInfo(false)
+    }
   }
 
   _renderKeyboardShortcuts() {
@@ -579,8 +479,10 @@ export class GrampsJs extends LitElement {
   _renderNoConn() {
     return html`<div class="center-xy">
       <div>
-        No connection<br /><br />
-        <mwc-button raised @click=${this._handleReload}>Reload</mwc-button>
+        ${this._('No connection')}<br /><br />
+        <md-filled-button @click=${this._handleReload}
+          >${this._('Try again')}</md-filled-button
+        >
       </div>
     </div> `
   }
@@ -596,7 +498,7 @@ export class GrampsJs extends LitElement {
     return html`
       <grampsjs-login
         .appState="${this.appState}"
-        tree="${this.appState.path.pageId}"
+        tree="${treeFromPath(this.appState.path)}"
       ></grampsjs-login>
     `
   }
@@ -605,7 +507,7 @@ export class GrampsJs extends LitElement {
     return html`
       <grampsjs-form-register
         .appState="${this.appState}"
-        tree="${this.appState.path.pageId}"
+        tree="${treeFromPath(this.appState.path)}"
       ></grampsjs-form-register>
     `
   }
@@ -638,7 +540,7 @@ export class GrampsJs extends LitElement {
           <grampsjs-icon
             slot="icon"
             .path="${mdiLogout}"
-            color="var(--md-filled-button-label-text-color, var(--mdc-theme-on-primary))"
+            color="currentColor"
           ></grampsjs-icon>
           ${this._('Log out')}
         </md-filled-button>
@@ -717,25 +619,25 @@ export class GrampsJs extends LitElement {
     ) {
       this._loadStrings(grampsStrings, this.appState.settings.lang)
     }
+    const drawerMode = this._drawerMode
     return html`
-      <mwc-drawer
-        type="${this.appState.screenSize !== 'small' ? 'dismissible' : 'modal'}"
-        id="app-drawer"
-        ?open="${this.appState.screenSize !== 'small'}"
-      >
-        <div>
-          <grampsjs-main-menu .appState="${this.appState}"></grampsjs-main-menu>
-        </div>
-        <div slot="appContent">
+      <div class="shell">
+        <grampsjs-nav-drawer
+          .appState="${this.appState}"
+          mode="${drawerMode}"
+          ?open="${this._drawerOpen}"
+          @drawer:close="${this._closeDrawer}"
+        ></grampsjs-nav-drawer>
+        <div class="content">
           <grampsjs-app-bar
             .appState="${this.appState}"
             ?saving="${this._saving}"
             ?saveComplete="${this._saveComplete}"
+            ?progress="${this.progress}"
+            ?menuButton="${drawerMode === DRAWER_MODAL}"
+            ?showTreeName="${drawerMode === DRAWER_RAIL}"
+            .pageTitle="${this._pageTitle}"
           ></grampsjs-app-bar>
-          <md-linear-progress
-            ?indeterminate="${this.progress}"
-            class="${this.progress ? 'active' : ''}"
-          ></md-linear-progress>
 
           <main>
             <grampsjs-tab-bar .appState="${this.appState}"></grampsjs-tab-bar>
@@ -756,21 +658,41 @@ export class GrampsJs extends LitElement {
             </grampsjs-pages>
           </main>
         </div>
-      </mwc-drawer>
+      </div>
     `
   }
 
+  // Small screens show the drawer as a modal sheet. Elsewhere it is expanded
+  // or an icon rail, as the user last chose; until they choose, medium
+  // screens start with the rail.
+  get _drawerMode() {
+    const {screenSize} = this.appState
+    if (screenSize === 'small') {
+      return DRAWER_MODAL
+    }
+    const collapsed =
+      this.appState.settings.drawerCollapsed ?? screenSize === 'medium'
+    return collapsed ? DRAWER_RAIL : DRAWER_EXPANDED
+  }
+
   _toggleDrawer() {
-    const drawer = this.shadowRoot.getElementById('app-drawer')
-    if (drawer !== null) {
-      drawer.open = !drawer.open
+    if (this._drawerMode === DRAWER_MODAL) {
+      this._drawerOpen = !this._drawerOpen
+    } else {
+      this.appState.updateSettings({
+        drawerCollapsed: this._drawerMode === DRAWER_EXPANDED,
+      })
     }
   }
 
   _closeDrawer() {
-    const drawer = this.shadowRoot.getElementById('app-drawer')
-    if (drawer !== null && drawer.open) {
-      drawer.open = false
+    this._drawerOpen = false
+  }
+
+  _setScreenSize(screenSize) {
+    if (screenSize !== this.appState.screenSize) {
+      this._drawerOpen = false
+      this._updateAppState({screenSize})
     }
   }
 
@@ -809,9 +731,11 @@ export class GrampsJs extends LitElement {
       this._handleRequestsChanged.bind(this)
     )
     window.addEventListener('db:changed', () => this._loadDbInfo(false))
-    window.addEventListener('tree:missing', () => {
-      this.loadingState = LOADING_STATE_NO_TREE
-    })
+    window.addEventListener('history:changed', e =>
+      this._handleHistoryChanged(e)
+    )
+    window.addEventListener('task:complete', e => this._handleTaskDone(e))
+    window.addEventListener('task:error', e => this._handleTaskDone(e))
     this.addEventListener('drawer:toggle', this._toggleDrawer)
     window.addEventListener('keydown', event => this._handleKey(event))
     window.addEventListener('shortcuts:show', event =>
@@ -865,73 +789,39 @@ export class GrampsJs extends LitElement {
   }
 
   firstUpdated() {
-    installRouter(location =>
+    installRouter((location, event) => {
       this._loadPage(location.pathname, {
         preserveEdit: Boolean(window.history.state?.preserveEdit),
       })
-    )
-    installMediaQueryWatcher('(max-width: 991px)', matches => {
-      if (matches && this.appState.screenSize !== 'small') {
-        this._updateAppState({screenSize: 'small'})
+      // a link opens its page at the top; back and forward keep the
+      // position the browser restores
+      if (event?.type === 'click') {
+        window.scrollTo(0, 0)
       }
+    })
+    installMediaQueryWatcher('(max-width: 991px)', matches => {
+      if (matches) this._setScreenSize('small')
     })
     installMediaQueryWatcher(
       '(min-width: 992px) and (max-width: 1199px)',
       matches => {
-        if (matches && this.appState.screenSize !== 'medium') {
-          this._updateAppState({screenSize: 'medium'})
-        }
+        if (matches) this._setScreenSize('medium')
       }
     )
     installMediaQueryWatcher('(min-width: 1200px)', matches => {
-      if (matches && this.appState.screenSize !== 'large') {
-        this._updateAppState({screenSize: 'large'})
-      }
+      if (matches) this._setScreenSize('large')
     })
     this.addEventListener('nav', this._handleNav.bind(this))
+    this.addEventListener('page-title:changed', event => {
+      this._pageTitle = event.detail
+      this._updateTitle()
+    })
     this.addEventListener('grampsjs:error', this._handleError.bind(this))
-    window.addEventListener('beforeprint', this._handleBeforePrint.bind(this))
-    window.addEventListener('afterprint', this._handleAfterPrint.bind(this))
     this.addEventListener(
       'grampsjs:notification',
       this._handleNotification.bind(this)
     )
     window.addEventListener('user:loggedout', this._handleLogout.bind(this))
-  }
-
-  _handleBeforePrint() {
-    const drawer = this.shadowRoot.getElementById('app-drawer')
-    if (!drawer) return
-    this._drawerWasOpen = drawer.open
-    drawer.open = false
-    // Also update mwc-drawer's shadow DOM synchronously — setting drawer.open
-    // only schedules a Lit microtask, which may not run before the browser
-    // captures the print layout.
-    drawer.shadowRoot
-      ?.querySelector('.mdc-drawer')
-      ?.classList.remove('mdc-drawer--open', 'mdc-drawer--animate')
-    const appContent = drawer.shadowRoot?.querySelector(
-      '.mdc-drawer-app-content'
-    )
-    if (appContent) {
-      appContent.style.marginLeft = '0'
-      appContent.style.overflow = 'visible'
-      appContent.style.height = 'auto'
-    }
-  }
-
-  _handleAfterPrint() {
-    const drawer = this.shadowRoot.getElementById('app-drawer')
-    if (!drawer) return
-    const appContent = drawer.shadowRoot?.querySelector(
-      '.mdc-drawer-app-content'
-    )
-    if (appContent) {
-      appContent.style.marginLeft = ''
-      appContent.style.overflow = ''
-      appContent.style.height = ''
-    }
-    drawer.open = this._drawerWasOpen
   }
 
   async _loadFrontendStrings(lang) {
@@ -951,6 +841,9 @@ export class GrampsJs extends LitElement {
           if (setReady) {
             this.loadingState = LOADING_STATE_UNAUTHORIZED_NOCONNECTION
           }
+        } else if (data.errorDetail?.status === 403 && !getTreeId()) {
+          this.setPermissions()
+          this.loadingState = LOADING_STATE_NO_TREE
         } else {
           this._fetchOnboardingToken()
         }
@@ -995,30 +888,11 @@ export class GrampsJs extends LitElement {
   }
 
   _checkSearch() {
-    const searchVersion = this.appState.dbInfo?.search?.sifts?.version
-    if (searchVersion === undefined) {
-      window._oldSearchBackend = true
-      return
-    }
-    window._oldSearchBackend = false
-    const searchCount = this.appState.dbInfo?.search?.sifts?.count ?? 0
-    const objCounts = this.appState.dbInfo?.object_counts ?? {}
-    const objCount = Object.values(objCounts).reduce(
-      (sum, value) => sum + value,
-      0
-    )
-    if (searchCount === 0 && objCount > 0) {
-      this._reindexNeeded = true
-    } else {
-      this._reindexNeeded = false
-    }
-    // Check if the semantic search index is stale due to a model change
-    const semanticSearch = this.appState.dbInfo?.server?.semantic_search
-    if (semanticSearch) {
-      this._semanticIndexStale =
-        this.appState.dbInfo?.search?.sifts?.semantic_index_stale === true
-    } else {
-      this._semanticIndexStale = false
+    // The API builds a missing index in a background task and reports it as
+    // building until it is done; loading the active tasks shows its progress
+    this._searchIndexBuilding = this.appState.dbInfo?.search?.building === true
+    if (this._searchIndexBuilding) {
+      this.appState.loadActiveTasks()
     }
   }
 
@@ -1113,6 +987,16 @@ export class GrampsJs extends LitElement {
     this._loadUserSettings()
     this._loadTreeConfig()
     this.appState.loadActiveTasks()
+    // The history endpoints require ViewPrivate.
+    if (this.appState.permissions.canViewPrivate) {
+      this._historyPoller.start()
+    }
+  }
+
+  _handleHistoryChanged(e) {
+    historyNotifications(e.detail.transactions).forEach(notification => {
+      this.appState.addNotification(notification)
+    })
   }
 
   _loadTreeConfig() {
@@ -1179,26 +1063,26 @@ export class GrampsJs extends LitElement {
     }
 
     if (path.includes('/oidc/complete')) {
-      handleOIDCComplete(msg => this._showError(msg))
+      handleOIDCComplete(msg => this._showError(msg), this.appState)
       return
     }
 
     const parsedPath = parseAppPath(path, baseDir)
     if (parsedPath) this._updateAppState({path: parsedPath})
 
-    if (this.appState.screenSize === 'small') {
-      this._closeDrawer()
-    }
+    this._closeDrawer()
   }
 
   _updateTitle() {
     const {page, pageId} = this.appState.path
-    const suffix =
-      this.appState.treeConfig?.[TREE_CONFIG_APP_TITLE] ||
-      this.appState.dbInfo?.database?.name ||
-      'Gramps Web'
+    const suffix = getTreeName(this.appState) || 'Gramps Web'
     if (OBJECT_PAGES.has(page) && pageId) {
       document.title = `${pageId} · ${suffix}`
+      return
+    }
+    const detail = pageTitleDetail(this.appState.path, this._pageTitle)
+    if (detail) {
+      document.title = `${this._(detail)} · ${suffix}`
       return
     }
     const pageTitle = PAGE_TITLES[page]
@@ -1234,9 +1118,13 @@ export class GrampsJs extends LitElement {
     }
   }
 
+  // Goes to `path`, which adds an entry to the browser history, or with
+  // `replace` (or `replaceHistory`), replaces the current one, with `state`
+  // as its history state. With `preserveEdit`, edit mode stays on.
   _handleNav(e) {
     const {
       path,
+      replace = false,
       preserveEdit = false,
       replaceHistory = false,
       state = {},
@@ -1258,10 +1146,11 @@ export class GrampsJs extends LitElement {
         )
       }
       this._loadPage(href, {preserveEdit})
-      if (replaceHistory) {
+      if (replace || replaceHistory) {
         window.history.replaceState(state, '', href)
       } else {
         window.history.pushState(state, '', href)
+        window.scrollTo(0, 0)
       }
     }
   }
@@ -1274,13 +1163,31 @@ export class GrampsJs extends LitElement {
     const {message, silent = false, source = 'api', detail = {}} = e.detail
     this.appState.addNotification({type: 'error', message, source, detail})
     if (!silent) {
-      this._showMessage(`${this._('Error')}: ${message}`)
+      this._showMessage(`${this._('Error')}: ${message}`, {
+        action: {
+          label: this._('Details'),
+          handler: () => fireEvent(this, 'nav', {path: 'notifications'}),
+        },
+        dismissible: true,
+      })
     }
   }
 
+  // detail: {message, action, timeout, dismissible}, see grampsjs-snackbar
   _handleNotification(e) {
-    const {message} = e.detail
-    this._showMessage(message)
+    const {message, ...options} = e.detail
+    this._showMessage(message, options)
+  }
+
+  _handleUpdateAvailable(e) {
+    const updateAvailable = e.target
+    this._showMessage(this._('A new version of the app is available.'), {
+      action: {
+        label: this._('Refresh'),
+        handler: () => updateAvailable.applyUpdate(),
+      },
+      timeout: 0,
+    })
   }
 
   _handleDbUpgradeComplete() {
@@ -1373,18 +1280,13 @@ export class GrampsJs extends LitElement {
     this._showMessage(`${this._('Error')}: ${msg}`)
   }
 
-  _showMessage(msg) {
+  _showMessage(message, options = {}) {
     const snackbar = this.shadowRoot.getElementById('app-snackbar')
-    snackbar.labelText = msg
-    snackbar.show()
-  }
-
-  _openUserMenu() {
-    const userMenu = this.shadowRoot.getElementById('user-menu')
-    userMenu.open = true
+    snackbar.show({message, ...options})
   }
 
   _handleLogout(e) {
+    this._historyPoller.stop()
     this._metadataConfirmed = false
     // On an OIDC logout the browser is about to leave for the identity
     // provider; showing the login view here would re-enter the OIDC flow
@@ -1392,14 +1294,26 @@ export class GrampsJs extends LitElement {
     if (!e?.detail?.redirecting) {
       this.loadingState = LOADING_STATE_UNAUTHORIZED
     }
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistration().then(reg => {
-        if (reg?.active) reg.active.postMessage({type: 'CLEAR_MEDIA_CACHES'})
-      })
-    }
+    this.appState.auth.unpinTree()
+    clearMediaCaches()
   }
 
   _handleStorage(e) {
+    // Another tab moved the shared token to a different tree. This tab's
+    // loaded data and its URL both belong to the old tree, and it would keep
+    // repopulating the origin-wide media caches with it, so reload into the
+    // new tree from the home page. With a storage namespace, the keys of
+    // this installation carry it as a prefix.
+    const namespace = window.grampsjsConfig?.storageNamespace
+    const tokenKey = namespace ? `${namespace}:access_token` : 'access_token'
+    if (
+      e?.key === tokenKey &&
+      isTreeMismatch(this.appState.auth.tabTreeId, getTreeFromToken(e.newValue))
+    ) {
+      clearMediaCaches()
+      window.location.href = appUrl('/')
+      return
+    }
     if (e?.key === 'grampsjs_tree_config') {
       this._handleTreeConfig()
     }
@@ -1493,7 +1407,7 @@ export class GrampsJs extends LitElement {
     } else if (e.key === 'n') {
       this._shortcutPressed = 'n'
     } else if (e.key === 's') {
-      fireEvent(this, 'nav', {path: 'search'})
+      fireEvent(window, 'search:focus')
     } else if (e.key === 'e') {
       fireEvent(this, 'edit-mode:toggle')
     } else if (e.key === '?') {

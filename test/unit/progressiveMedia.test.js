@@ -100,7 +100,7 @@ describe('mobile lightbox gestures', () => {
 
   it('anchors wheel zoom at the pointer', () => {
     const view = new GrampsjsViewMediaLightbox()
-    view._getZoomAnchor = () => ({x: 100, y: 50})
+    view._offsetFromImageCenter = () => [100, 50]
     view._handleWheel({
       deltaY: -1,
       clientX: 100,
@@ -114,7 +114,7 @@ describe('mobile lightbox gestures', () => {
 
   it('keeps the pinch focal point stable and follows its movement', () => {
     const view = new GrampsjsViewMediaLightbox()
-    view._getZoomAnchor = (x, y) => ({x, y})
+    view._offsetFromImageCenter = (wrapper, x, y) => [x, y]
     const event = (a, b) => ({
       touches: [
         {clientX: a, clientY: 0},

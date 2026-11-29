@@ -26,6 +26,7 @@ import {fireEvent} from '../util.js'
 
 import './GrampsjsTooltip.js'
 import './GrampsjsIcon.js'
+import './GrampsjsHelpButton.js'
 
 const ALL_ROLES = '__all__'
 
@@ -42,6 +43,11 @@ export class GrampsjsUsers extends GrampsjsTableBase {
           gap: 8px;
           margin-top: 16px;
           margin-bottom: 4px;
+        }
+
+        .toolbar {
+          display: flex;
+          align-items: center;
         }
 
         md-filled-text-field {
@@ -144,14 +150,16 @@ export class GrampsjsUsers extends GrampsjsTableBase {
     return html`
       ${this._renderButtons()} ${this._renderFilterBar()}
       <table>
-        <tr>
-          <th>${this._('Username: ').replace(':', '')}</th>
-          <th>${this._('Full Name')}</th>
-          <th>${this._('E-mail')}</th>
-          <th>${this._('Role')}</th>
-          <th>${this._('Account Source')}</th>
-          <th></th>
-        </tr>
+        <thead>
+          <tr>
+            <th>${this._('Username: ').replace(':', '')}</th>
+            <th>${this._('Full Name')}</th>
+            <th>${this._('E-mail')}</th>
+            <th>${this._('Role')}</th>
+            <th>${this._('Account Source')}</th>
+            <th></th>
+          </tr>
+        </thead>
         ${filtered.map(
           (obj, index) => html`
             <tr>
@@ -346,7 +354,7 @@ export class GrampsjsUsers extends GrampsjsTableBase {
 
   _renderButtons() {
     return html`
-      <p>
+      <p class="toolbar">
         <md-icon-button
           class="edit"
           aria-label="${this._('Invite user')}"
@@ -391,6 +399,10 @@ export class GrampsjsUsers extends GrampsjsTableBase {
         <grampsjs-tooltip for="button-export">
           ${this._('Export user details')}
         </grampsjs-tooltip>
+        <grampsjs-help-button
+          path="administration/users/"
+          .appState="${this.appState}"
+        ></grampsjs-help-button>
         <a
           download="grampsweb-export-users.json"
           href="${this._downloadUrl}"

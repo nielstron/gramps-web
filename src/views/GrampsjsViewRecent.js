@@ -27,6 +27,12 @@ export class GrampsjsViewRecentObject extends GrampsjsView {
           flex: 0 0 auto;
           width: auto;
         }
+
+        .toolbar {
+          display: flex;
+          justify-content: flex-end;
+          margin-bottom: 8px;
+        }
       `,
     ]
   }
@@ -90,7 +96,6 @@ export class GrampsjsViewRecentObject extends GrampsjsView {
     const canSeeEdits = this.appState.permissions.canViewPrivate
     const edited = canSeeEdits && this.appState.path.pageId === 'edited'
     return html`
-      <h2>${this._('History')}</h2>
       <md-tabs .activeTabIndex=${edited ? 1 : 0}>
         <md-primary-tab @click=${() => this._selectTab('recent')}>
           ${this._('Recently browsed')}
@@ -116,26 +121,28 @@ export class GrampsjsViewRecentObject extends GrampsjsView {
   }
 
   _renderRecentlyBrowsed() {
-    return html`<md-outlined-button
-        class="float-right"
-        @click="${this._handleClear}"
-        ?disabled=${this._data.length === 0}
-      >
-        <grampsjs-icon
-          slot="icon"
-          path="${mdiDeleteSweep}"
-          color="var(--md-outlined-button-label-text-color, var(--md-sys-color-primary))"
-          height="20"
-          width="20"
-        ></grampsjs-icon>
-        ${this._('Clear _All')}
-      </md-outlined-button>
+    return html` <div class="toolbar">
+        <md-outlined-button
+          @click="${this._handleClear}"
+          ?disabled=${this._data.length === 0}
+        >
+          <grampsjs-icon
+            slot="icon"
+            path="${mdiDeleteSweep}"
+            color="currentColor"
+            height="20"
+            width="20"
+          ></grampsjs-icon>
+          ${this._('Clear _All')}
+        </md-outlined-button>
+      </div>
       ${this._data.length === 0
         ? html` <p>${this._('None')}.</p> `
         : html`
             <grampsjs-search-result-list
               .data="${this._searchResult.slice().reverse()}"
               .appState="${this.appState}"
+              showTags
               large
               noSep
               linked

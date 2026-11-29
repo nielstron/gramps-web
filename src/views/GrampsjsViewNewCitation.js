@@ -1,6 +1,5 @@
 import {html} from 'lit'
 
-import '@material/mwc-textfield'
 import '@material/web/select/filled-select.js'
 import '@material/web/select/select-option.js'
 
@@ -30,25 +29,26 @@ export class GrampsjsViewNewCitation extends GrampsjsViewNewObject {
     return html`
       <h2>${this._('New Citation')}</h2>
 
-      <h4 class="label">${this._('Source')}</h4>
+      <h3 class="label">${this._('Source')}</h3>
       <grampsjs-form-select-object-list
         id="source"
         objectType="source"
+        allowNew
         .appState="${this.appState}"
       ></grampsjs-form-select-object-list>
 
-      <h4 class="label">${this._('Page')}</h4>
+      <h3 class="label">${this._('Page')}</h3>
       <p>
         <grampsjs-form-string fullwidth id="page"></grampsjs-form-string>
       </p>
 
-      <h4 class="label">${this._('Date')}</h4>
+      <h3 class="label">${this._('Date')}</h3>
       <p>
         <grampsjs-form-select-date id="date" .appState="${this.appState}">
         </grampsjs-form-select-date>
       </p>
 
-      <h4 class="label">${this._('Confidence')}</h4>
+      <h3 class="label">${this._('Confidence')}</h3>
       <md-filled-select
         id="select-confidence"
         @change="${this.handleConfidence}"
@@ -67,6 +67,14 @@ export class GrampsjsViewNewCitation extends GrampsjsViewNewObject {
           `
         )}
       </md-filled-select>
+
+      <h3 class="label">${this._('Media')}</h3>
+      <grampsjs-form-select-object-list
+        multiple
+        id="object-media"
+        objectType="media"
+        .appState="${this.appState}"
+      ></grampsjs-form-select-object-list>
 
       ${this._renderTagsForm()}
 

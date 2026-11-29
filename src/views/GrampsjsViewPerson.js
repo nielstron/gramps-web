@@ -66,7 +66,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     this._timelineLoading = true
     const url = `/api/people/${handle}/timeline?locale=${
       this.appState.i18n.lang || 'en'
-    }&precision=2`
+    }&precision=1`
     this.appState.apiGet(url).then(result => {
       this._timelineLoading = false
       if ('data' in result) {
@@ -91,6 +91,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       <grampsjs-person
         .data=${this._data}
         .appState="${this.appState}"
+        .actions="${this.renderActions()}"
         .homePersonDetails=${this.homePersonDetails}
         .relationshipData=${this._data.profile?.relationship_to}
         .timelineData=${this._timelineData}

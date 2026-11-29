@@ -3,8 +3,6 @@ Form for adding a new event reference
 */
 
 import {html} from 'lit'
-import '@material/mwc-textfield'
-import '@material/mwc-button'
 import '@material/web/select/filled-select.js'
 import '@material/web/select/select-option.js'
 
@@ -37,30 +35,31 @@ class GrampsjsFormNewCitation extends GrampsjsObjectForm {
 
   renderForm() {
     return html`
-      <h4 class="label">${this._('Source')}</h4>
+      <h3 class="label">${this._('Source')}</h3>
       <grampsjs-form-select-object-list
         fixedMenuPosition
         style="min-height: 300px;"
         id="source"
         objectType="source"
+        allowNew
         .objectsInitial=${this.data.source_handle
           ? [{handle: this.data.source_handle, object: this.source || {}}]
           : []}
         .appState="${this.appState}"
       ></grampsjs-form-select-object-list>
 
-      <h4 class="label">${this._('Page')}</h4>
+      <h3 class="label">${this._('Page')}</h3>
       <p>
         <grampsjs-form-string fullwidth id="page"></grampsjs-form-string>
       </p>
 
-      <h4 class="label">${this._('Date')}</h4>
+      <h3 class="label">${this._('Date')}</h3>
       <p>
         <grampsjs-form-select-date id="date" .appState="${this.appState}">
         </grampsjs-form-select-date>
       </p>
 
-      <h4 class="label">${this._('Confidence')}</h4>
+      <h3 class="label">${this._('Confidence')}</h3>
       <md-filled-select
         id="select-confidence"
         @change="${this.handleConfidence}"
@@ -79,6 +78,14 @@ class GrampsjsFormNewCitation extends GrampsjsObjectForm {
           `
         )}
       </md-filled-select>
+
+      <h3 class="label">${this._('Media')}</h3>
+      <grampsjs-form-select-object-list
+        multiple
+        id="object-media"
+        objectType="media"
+        .appState="${this.appState}"
+      ></grampsjs-form-select-object-list>
 
       <div class="spacer"></div>
       <grampsjs-form-private

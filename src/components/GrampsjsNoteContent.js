@@ -1,8 +1,13 @@
 import {html, css, LitElement} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 import {sharedStyles} from '../SharedStyles.js'
-import {linkUrls} from '../util.js'
+import {mdiImage} from '@mdi/js'
+import {hasThumbnail, linkUrls, mediaIconPath} from '../util.js'
 import {appUrl, baseDir, parseAppPath} from '../appUrl.js'
+import {getThumbnailUrl} from '../api.js'
+import {IMAGE_PLACEHOLDER} from '../inlineImages.js'
+import './GrampsjsIcon.js'
+import './GrampsjsMediaPlayer.js'
 
 const NAVIGABLE = new Set([
   'person',
@@ -47,6 +52,76 @@ export function _parseGrampsHref(href, configuredBaseDir = baseDir) {
   return null
 }
 
+// Show the link `a` as a small icon named `label`
+function _renderInlineIcon(a, path, label) {
+  const icon = document.createElement('grampsjs-icon')
+  icon.className = 'inline-image-icon'
+  icon.path = path
+  icon.color = 'var(--grampsjs-body-font-color-50)'
+  a.classList.remove('inline-image')
+  a.setAttribute('aria-label', label)
+  a.replaceChildren(icon)
+}
+
+// Replace the link `a` by a video player captioned with a link named
+// `label`, since clicks on player controls inside a link would follow it
+function _renderInlineVideo(a, media, label) {
+  const container = document.createElement('div')
+  container.className = 'inline-image'
+  const player = document.createElement('grampsjs-media-player')
+  player.handle = media.handle
+  player.mime = media.mime
+  const caption = document.createElement('a')
+  caption.className = 'inline-image-caption'
+  caption.setAttribute('href', a.getAttribute('href'))
+  caption.textContent = label
+  container.append(player, caption)
+  a.replaceWith(container)
+}
+
+// Replace the links of inline image placeholders by the images, for media
+// objects found in `mediaById` (Gramps ID to media object). Videos become
+// players. Media without a thumbnail, or whose thumbnail fails to load, show
+// the icon of their type, and missing media an image icon. Without a
+// description, the Gramps ID names the link.
+export function renderInlineImages(container, mediaById) {
+  for (const a of container.querySelectorAll('a[href]')) {
+    if (a.textContent !== IMAGE_PLACEHOLDER) continue
+    const parsed = _parseGrampsHref(a.getAttribute('href'))
+    if (parsed?.objectType !== 'media') continue
+    const media = mediaById[parsed.grampsId]
+    if (!media) {
+      _renderInlineIcon(a, mdiImage, parsed.grampsId)
+      continue
+    }
+    const label = media.desc || parsed.grampsId
+    if (media.mime?.startsWith('video/')) {
+      _renderInlineVideo(a, media, label)
+      continue
+    }
+    if (!hasThumbnail(media.mime)) {
+      _renderInlineIcon(a, mediaIconPath(media.mime), label)
+      continue
+    }
+    const img = document.createElement('img')
+    img.src = getThumbnailUrl(media.handle, 1000, false, media.checksum)
+    img.alt = label
+    img.loading = 'lazy'
+    img.addEventListener('error', () =>
+      _renderInlineIcon(a, mediaIconPath(media.mime), label)
+    )
+    a.textContent = ''
+    a.classList.add('inline-image')
+    a.append(img)
+    if (media.desc) {
+      const caption = document.createElement('span')
+      caption.className = 'inline-image-caption'
+      caption.textContent = media.desc
+      a.append(caption)
+    }
+  }
+}
+
 export class GrampsjsNoteContent extends LitElement {
   static get styles() {
     return [
@@ -63,7 +138,7 @@ export class GrampsjsNoteContent extends LitElement {
         }
 
         .note {
-          font-weight: 350;
+          font-weight: var(--grampsjs-font-weight-body);
         }
 
         .note.columns {
@@ -71,6 +146,51 @@ export class GrampsjsNoteContent extends LitElement {
           column-gap: 2em;
           orphans: 2;
           widows: 2;
+        }
+
+        a.inline-image,
+        div.inline-image {
+          display: block;
+          margin: 1.5em 0;
+          text-align: center;
+          text-decoration: none;
+          color: inherit;
+        }
+
+        a.inline-image-caption {
+          text-decoration: none;
+          color: inherit;
+        }
+
+        .inline-image {
+          --inline-media-max-height: min(30rem, 70vh);
+        }
+
+        .inline-image grampsjs-media-player {
+          display: flex;
+          justify-content: center;
+          --grampsjs-media-player-max-height: var(--inline-media-max-height);
+        }
+
+        a.inline-image img {
+          max-width: 100%;
+          max-height: var(--inline-media-max-height);
+          border-radius: 4px;
+        }
+
+        .inline-image-icon {
+          width: 1.2em;
+          height: 1.2em;
+          display: inline-block;
+          vertical-align: text-bottom;
+        }
+
+        .inline-image-caption {
+          display: block;
+          margin-top: 0.5em;
+          font-size: 0.8em;
+          line-height: 1.4em;
+          opacity: 0.7;
         }
 
         .note-container.frame {
@@ -99,6 +219,7 @@ export class GrampsjsNoteContent extends LitElement {
       content: {type: String},
       framed: {type: Boolean},
       columns: {type: Boolean},
+      inlineMedia: {type: Object},
     }
   }
 
@@ -106,6 +227,7 @@ export class GrampsjsNoteContent extends LitElement {
     super()
     this.framed = false
     this.columns = false
+    this.inlineMedia = {}
   }
 
   render() {
@@ -124,6 +246,7 @@ export class GrampsjsNoteContent extends LitElement {
     const noteContent = this.shadowRoot.getElementById('note-content')
     noteContent.innerHTML = linkUrls(this.content)
     this.columns = noteContent.textContent.length > 1000
+    renderInlineImages(noteContent, this.inlineMedia)
     this._wireLinks(noteContent)
     this._styleHighlights(noteContent)
   }
@@ -158,7 +281,12 @@ export class GrampsjsNoteContent extends LitElement {
           })
         )
       })
-      if (NO_HOVER || !PREVIEWABLE.has(parsed.objectType)) continue
+      if (
+        NO_HOVER ||
+        !PREVIEWABLE.has(parsed.objectType) ||
+        a.classList.contains('inline-image')
+      )
+        continue
       a.addEventListener('mouseenter', () => {
         window.dispatchEvent(
           new CustomEvent('object:preview-show', {

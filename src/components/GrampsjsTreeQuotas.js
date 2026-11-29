@@ -1,9 +1,10 @@
 import {css, html} from 'lit'
 
-import '@material/mwc-linear-progress'
+import '@material/web/progress/linear-progress.js'
 
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
+import {formatBytes} from '../util.js'
 
 function _getProgress(usage, quota) {
   if (usage === undefined || quota === undefined) {
@@ -18,28 +19,11 @@ function _getProgress(usage, quota) {
   return usage / quota
 }
 
-function formatBytes(bytes) {
-  if (bytes === null) {
-    return null
-  }
-  if (bytes === 0) {
-    return '0 B'
-  }
-  const prefixes = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
-  const base = 1000
-  const exponent = Math.floor(Math.log10(bytes) / Math.log10(base))
-
-  return `${(bytes / base ** exponent).toFixed(1)} ${prefixes[exponent]}B`
-}
-
 export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
   static get styles() {
     return [
       sharedStyles,
       css`
-        mwc-linear-progress {
-        }
-
         span.label {
         }
 
@@ -52,7 +36,7 @@ export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
         th,
         td {
           font-size: 14px;
-          font-weight: 300;
+          font-weight: var(--grampsjs-font-weight-body);
           height: 20px;
           padding-bottom: 10px;
           padding-top: 10px;
@@ -63,7 +47,7 @@ export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
 
         th {
           font-weight: 450;
-          color: var(--grampsjs-body-font-color-60);
+          color: var(--grampsjs-text-secondary-color);
           text-align: right;
         }
 
@@ -113,9 +97,7 @@ export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
         <tr>
           <th>${this._('Number of people')}</th>
           <td class="progress">
-            <mwc-linear-progress
-              progress="${progressPeople}"
-            ></mwc-linear-progress>
+            <md-linear-progress value="${progressPeople}"></md-linear-progress>
           </td>
           <td class="numbers">
             ${Math.round(100 * progressPeople)}%
@@ -125,9 +107,7 @@ export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
         <tr>
           <th>${this._('Total size of media objects')}</th>
           <td class="progress">
-            <mwc-linear-progress
-              progress="${progressMedia}"
-            ></mwc-linear-progress>
+            <md-linear-progress value="${progressMedia}"></md-linear-progress>
           </td>
           <td class="numbers">
             ${Math.round(100 * progressMedia)}%
@@ -139,9 +119,9 @@ export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
               <tr>
                 <th>${this._('Chat messages')}</th>
                 <td class="progress">
-                  <mwc-linear-progress
-                    progress="${progressAi}"
-                  ></mwc-linear-progress>
+                  <md-linear-progress
+                    value="${progressAi}"
+                  ></md-linear-progress>
                 </td>
                 <td class="numbers">
                   ${Math.round(100 * progressAi)}%
@@ -160,7 +140,7 @@ export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
         <tr>
           <th>${this._('Number of people')}</th>
           <td class="progress">
-            <mwc-linear-progress indeterminate></mwc-linear-progress>
+            <md-linear-progress indeterminate></md-linear-progress>
           </td>
           <td class="numbers">
             <span class="skeleton" style="width: 6em;">&nbsp;</span>
@@ -169,7 +149,7 @@ export class GrampsjsTreeQuotas extends GrampsjsConnectedComponent {
         <tr>
           <th>${this._('Total size of media objects')}</th>
           <td class="progress">
-            <mwc-linear-progress indeterminate></mwc-linear-progress>
+            <md-linear-progress indeterminate></md-linear-progress>
           </td>
           <td class="numbers">
             <span class="skeleton" style="width: 7em;">&nbsp;</span>

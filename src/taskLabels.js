@@ -18,9 +18,7 @@ export const TASK_LABELS = {
 
   // --- Search / OCR ---
   search_reindex_full: 'Update search index',
-  search_reindex_full_semantic: 'Regenerate semantic search index',
   search_reindex_incremental: 'Update search index',
-  search_reindex_incremental_semantic: 'Update semantic search index',
   media_ocr: 'Text Recognition',
 
   // --- Database ---
@@ -29,12 +27,14 @@ export const TASK_LABELS = {
   verify_database: 'Verify the Data',
   upgrade_database_schema: 'Upgrade database',
   delete_objects: 'Delete all objects',
+  delete_objects_by_handle_task: 'Delete',
+  edit_objects_by_handle_task: 'Edit',
   // process_transactions covers both undo and the Sync addon — use a generic
   // label since we cannot distinguish the two at the Celery task-name level.
   process_transactions: 'Process transactions',
-  // NOTE: Celery task name guessed from the import_file naming convention —
-  // confirm against the backend and correct if it differs.
-  import_file_restore: 'Restore from Backup',
+  restore_backup: 'Restore from Backup',
+  create_backup: 'Make Backup...',
+  restore_backup_archive: 'Restore from Backup',
 }
 
 // Maps Celery short names → the frontend taskName attribute used on
@@ -50,9 +50,7 @@ export const CELERY_TO_TASK_NAME = {
 
   // --- Search / OCR ---
   search_reindex_full: 'searchReindexFull',
-  search_reindex_full_semantic: 'searchReindexFullSemantic',
   search_reindex_incremental: 'searchReindexIncremental',
-  search_reindex_incremental_semantic: 'searchReindexIncrementalSemantic',
   media_ocr: 'runOcr',
 
   // --- Database ---
@@ -61,10 +59,15 @@ export const CELERY_TO_TASK_NAME = {
   verify_database: 'verifyDb',
   upgrade_database_schema: 'upgradeDb',
   delete_objects: 'deleteObjects',
+  delete_objects_by_handle_task: 'deleteObjectsByHandle',
+  edit_objects_by_handle_task: 'editObjectsByHandle',
   // process_transactions: no single taskName — serves both undo and Sync addon
-  // dry_run and real restores share the same Celery task, so only the
-  // (rarer, longer-running) real apply gets a reconnect-after-reload taskName.
-  import_file_restore: 'restoreBackup',
+  // Both kinds of restore show in the same indicator. Previews (dry runs) and
+  // real restores share a Celery task and the task list doesn't tell them
+  // apart, so both reconnect.
+  restore_backup: 'restoreBackup',
+  create_backup: 'createBackup',
+  restore_backup_archive: 'restoreBackup',
 }
 
 /** Strip a fully-qualified Celery module prefix, e.g.

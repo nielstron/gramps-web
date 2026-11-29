@@ -2,7 +2,7 @@
 Medias list view
 */
 
-import {html, css} from 'lit'
+import {html, css, nothing} from 'lit'
 import {
   mdiViewList,
   mdiViewGrid,
@@ -16,35 +16,30 @@ import {
   filterCounts,
   clickKeyHandler,
 } from '../util.js'
-import {colorToCss} from '../color.js'
-import '../components/GrampsjsFilterProperties.js'
-import '../components/GrampsjsFilterMime.js'
-import '../components/GrampsjsFilterTags.js'
-import '../components/GrampsjsFilterYears.js'
-import '../components/GrampsjsFilterPrivate.js'
-import '../components/GrampsjsFilterText.js'
-import '../components/GrampsjsFilterObjectType.js'
+import {
+  associationsFilter,
+  mimeFilter,
+  objectTypeFilter,
+  privacyFilter,
+  tagFilter,
+  textFilter,
+  yearsFilter,
+} from '../filterDefinitions.js'
+import {renderPrivacyIcon} from '../objectRender.js'
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsTooltip.js'
+import '../components/GrampsjsTagChips.js'
+import './GrampsjsViewMediaLightbox.js'
 import '@material/web/select/filled-select'
 import '@material/web/select/select-option'
 import '@material/web/iconbutton/icon-button.js'
+import '@material/web/checkbox/checkbox.js'
 
 export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   static get styles() {
     return [
       super.styles,
       css`
-        .controls-row {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          column-gap: 16px;
-          row-gap: 12px;
-          padding: 12px 0 4px;
-          margin-bottom: 16px;
-        }
-
         .view-switcher {
           display: flex;
           align-items: center;
@@ -59,11 +54,9 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
         .sort-control md-filled-select {
           min-width: 180px;
           --md-filled-select-text-field-container-color: transparent;
-        }
-
-        grampsjs-filters {
-          display: block;
-          margin: 28px 0;
+          --md-filled-select-text-field-container-height: 40px;
+          --md-filled-select-text-field-top-space: 0px;
+          --md-filled-select-text-field-bottom-space: 0px;
         }
 
         /* Gallery (grid) view */
@@ -79,22 +72,71 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
         }
 
         .tile {
+          position: relative;
           cursor: pointer;
           border-radius: 6px;
           overflow: hidden;
           aspect-ratio: 1;
         }
 
+        .tile:focus-visible {
+          outline: 2px solid var(--mdc-theme-primary);
+          outline-offset: 2px;
+        }
+
         .tile grampsjs-img {
           display: block;
           width: 100%;
           height: 100%;
+          transition: transform 0.1s ease-in-out;
+        }
+
+        .tile.selected {
+          background-color: var(
+            --md-sys-color-secondary-container,
+            var(--grampsjs-color-shade-240)
+          );
+        }
+
+        .tile.selected grampsjs-img {
+          transform: scale(0.88);
+          border-radius: 4px;
+          overflow: hidden;
+        }
+
+        .tile-check {
+          position: absolute;
+          top: 6px;
+          left: 6px;
+          display: flex;
+          border-radius: 4px;
+          background-color: var(--grampsjs-color-shade-255);
+          pointer-events: none;
+        }
+
+        .tile-check md-checkbox,
+        .batch-toolbar md-checkbox,
+        .media-list-item md-checkbox {
+          --md-checkbox-outline-color: var(--grampsjs-body-font-color-30);
+          --md-checkbox-hover-outline-color: var(--grampsjs-body-font-color-50);
+        }
+
+        .media-list-item md-checkbox {
+          flex-shrink: 0;
+          pointer-events: none;
+        }
+
+        .media-list-item.selected {
+          background-color: var(
+            --md-sys-color-secondary-container,
+            var(--grampsjs-color-shade-240)
+          );
         }
 
         /* List view */
 
         .media-list {
-          margin-top: 8px;
+          margin-top: 20px;
         }
 
         .media-list-item {
@@ -102,8 +144,12 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
           align-items: center;
           gap: 16px;
           padding: 8px 4px;
-          border-bottom: 1px solid var(--grampsjs-body-font-color-10);
+          border-bottom: 1px solid var(--grampsjs-divider-color);
           cursor: pointer;
+        }
+
+        .media-list-item:last-child {
+          border-bottom: none;
         }
 
         .media-list-item:hover {
@@ -135,15 +181,27 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
           min-width: 0;
         }
 
+        /* the lock of private media stays visible after a truncated title */
         .media-list-title {
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
+          display: flex;
+          align-items: center;
+          gap: 4px;
           margin-bottom: 2px;
         }
 
+        .media-list-title span {
+          min-width: 0;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
+        .media-list-title grampsjs-icon {
+          flex-shrink: 0;
+        }
+
         .media-list-meta {
-          color: var(--grampsjs-body-font-color-60);
+          color: var(--grampsjs-text-secondary-color);
           font-size: 14px;
           white-space: nowrap;
           overflow: hidden;
@@ -151,40 +209,38 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
         }
 
         .tags-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 4px;
           margin-top: 4px;
-        }
-
-        .tag-chip {
-          display: inline-block;
-          border-radius: var(--md-sys-shape-corner-small, 8px);
-          padding: 1px 8px;
-          font-size: 12px;
-          border: 1px solid var(--tag-color);
-          color: var(--tag-color);
-          background-color: var(--tag-color-bg);
         }
       `,
     ]
   }
 
+  static get properties() {
+    return {
+      _lightboxIndex: {type: Number},
+    }
+  }
+
   constructor() {
     super()
-    this.altView = true
+    // position on the current page of the media shown in the lightbox
+    this._lightboxIndex = 0
+    // 'first' or 'last' while the lightbox waits for the adjacent page
+    this._lightboxPending = null
     this._columns = [
       {name: 'Gramps ID', key: 'grampsId', sortKey: 'gramps_id'},
       {name: 'Type', key: 'mime', sortKey: 'mime'},
       {name: 'Description', key: 'desc', sortKey: 'title'},
+      {name: 'Date', key: 'date', sortKey: 'date'},
       {name: 'Last changed', key: 'change', sortKey: 'change'},
     ]
     this._objectsName = 'media'
   }
 
-  // eslint-disable-next-line class-methods-use-this
   get _fetchUrl() {
-    return '/api/media/?keys=gramps_id,mime,desc,change,handle,checksum,extended&extend=tag_list'
+    return `/api/media/?locale=${
+      this.appState.i18n.lang || 'en'
+    }&profile=self&keys=gramps_id,mime,desc,change,handle,private,checksum,profile,extended&extend=tag_list`
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -199,80 +255,104 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
 
   renderContent() {
     return html`
-      <h2>${this._('Media')}</h2>
       ${this._renderFilter()}
-      ${this.altView ? this.renderAltView() : this._renderMediaList()}
-      <grampsjs-pagination
-        page="${this._page}"
-        pages="${this._pages}"
-        @page:changed="${this._handlePageChanged}"
-        .appState="${this.appState}"
-      ></grampsjs-pagination>
+      ${this._selectionMode ? this._renderBatchToolbar() : ''}
+      ${this._showGetStarted
+        ? this._renderGetStarted()
+        : html`${this._galleryView
+            ? this.renderAltView()
+            : this._renderMediaList()}
+          ${this._renderPagination()}`}
       ${this.canAdd ? this.renderFab() : ''}
+      <grampsjs-view-media-lightbox
+        active
+        @lightbox:left="${this._handleLightboxLeft}"
+        @lightbox:right="${this._handleLightboxRight}"
+        @rect:clicked="${this._handleRectClick}"
+        handle="${this._rawData[this._lightboxIndex]?.handle}"
+        ?hideLeftArrow="${this._lightboxIndex === 0 && this._page <= 1}"
+        ?hideRightArrow="${this._lightboxIndex >= this._rawData.length - 1 &&
+        this._page >= this._pages}"
+        .appState="${this.appState}"
+      ></grampsjs-view-media-lightbox>
     `
   }
 
-  _renderFilter() {
+  _renderToolbarTrailing() {
     return html`
-      <div class="controls-row">
-        <div class="view-switcher">${this._renderViewButton()}</div>
-        <div class="sort-control">${this._renderSortControl()}</div>
+      <div slot="trailing" class="sort-control">
+        ${this._renderSortControl()}
       </div>
-      <grampsjs-filters
-        @filters:changed="${this._handleFiltersChanged}"
-        .appState="${this.appState}"
-        objectType="${this._objectsName}"
-        ?errorGql="${this.error}"
-      >
-        ${this.renderFilters()}
-      </grampsjs-filters>
+      <div slot="trailing" class="view-switcher">
+        ${this._renderViewButton()}
+      </div>
     `
   }
 
-  renderFilters() {
+  get filterDefinitions() {
+    const _ = s => this._(s)
+    return [
+      textFilter(_, {label: 'Title', rule: 'HasMedia', numArgs: 4}),
+      yearsFilter(_, {
+        label: 'Date',
+        rule: 'HasMedia',
+        index: 3,
+        numArgs: 4,
+      }),
+      mimeFilter(_),
+      associationsFilter(_, filterCounts.media),
+      tagFilter(_),
+      objectTypeFilter(_),
+      privacyFilter(_, {rule: 'MediaPrivate'}),
+    ]
+  }
+
+  _renderSelectPage() {
+    const selected = this._rawData.filter(row =>
+      this._isSelected(row.handle)
+    ).length
     return html`
-      <grampsjs-filter-text
-        .appState="${this.appState}"
-        label="Title"
-        rule="HasMedia"
-        .valueIndex=${0}
-        .numArgs=${4}
-      ></grampsjs-filter-text>
-
-      <grampsjs-filter-years
-        .appState="${this.appState}"
-        dateIndex="3"
-        numArgs="4"
-        label="${this._('Date')}"
-        rule="HasMedia"
-      ></grampsjs-filter-years>
-
-      <grampsjs-filter-mime .appState="${this.appState}"></grampsjs-filter-mime>
-
-      <grampsjs-filter-properties
-        hasCount
-        .appState="${this.appState}"
-        .props="${filterCounts.media}"
-        label="${this._('Associations')}"
-      ></grampsjs-filter-properties>
-
-      <grampsjs-filter-tags .appState="${this.appState}"></grampsjs-filter-tags>
-
-      <grampsjs-filter-object-type
-        .appState="${this.appState}"
-      ></grampsjs-filter-object-type>
-
-      <grampsjs-filter-private
-        .appState="${this.appState}"
-        rule="MediaPrivate"
-      ></grampsjs-filter-private>
+      <md-checkbox
+        ?checked="${selected === this._rawData.length && selected > 0}"
+        ?indeterminate="${selected > 0 && selected < this._rawData.length}"
+        @change="${this._handleSelectPage}"
+        aria-label="${this._('_Select All')}"
+      ></md-checkbox>
     `
+  }
+
+  _isSelected(handle) {
+    return this._selectedHandles.includes(handle)
+  }
+
+  _selectedIndices() {
+    return this._rawData
+      .map((row, i) => (this._isSelected(row.handle) ? i : -1))
+      .filter(i => i >= 0)
+  }
+
+  _toggleSelected(index) {
+    const indices = this._selectedIndices()
+    this._handleSelectionChanged({
+      detail: {
+        indices: indices.includes(index)
+          ? indices.filter(i => i !== index)
+          : [...indices, index],
+      },
+    })
+  }
+
+  _handleSelectPage() {
+    const allSelected = this._selectedIndices().length === this._rawData.length
+    this._handleSelectionChanged({
+      detail: {indices: allSelected ? [] : this._rawData.map((_, i) => i)},
+    })
   }
 
   renderAltView() {
     return html`
       <div class="gallery">
-        ${this._rawData.map(row => this._renderTile(row))}
+        ${this._rawData.map((row, i) => this._renderTile(row, i))}
       </div>
     `
   }
@@ -280,24 +360,35 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   _renderMediaList() {
     return html`
       <div class="media-list">
-        ${this._rawData.map(row => this._renderMediaListItem(row))}
+        ${this._rawData.map((row, i) => this._renderMediaListItem(row, i))}
       </div>
     `
   }
 
-  _renderMediaListItem(row) {
+  _renderMediaListItem(row, index) {
     if (!row) {
       return ''
     }
+    const selected = this._selectionMode && this._isSelected(row.handle)
     return html`
       <div
-        class="media-list-item"
-        role="button"
+        class="media-list-item${selected ? ' selected' : ''}"
+        role="${this._selectionMode ? 'checkbox' : 'button'}"
+        aria-checked="${this._selectionMode ? String(selected) : nothing}"
         tabindex="0"
         @click="${() =>
-          fireEvent(this, 'nav', {path: `media/${row.gramps_id}`})}"
+          this._selectionMode
+            ? this._toggleSelected(index)
+            : fireEvent(this, 'nav', {path: `media/${row.gramps_id}`})}"
         @keydown="${clickKeyHandler}"
       >
+        ${this._selectionMode
+          ? html`<md-checkbox
+              ?checked="${selected}"
+              tabindex="-1"
+              aria-hidden="true"
+            ></md-checkbox>`
+          : ''}
         <div class="media-list-thumb">
           <grampsjs-img
             handle="${row.handle}"
@@ -309,23 +400,24 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
           ></grampsjs-img>
         </div>
         <div class="media-list-content">
-          <div class="media-list-title">${row.desc || row.gramps_id}</div>
-          <div class="media-list-meta">${row.mime}</div>
+          <div class="media-list-title">
+            <span>${row.desc || row.gramps_id}</span>
+            ${renderPrivacyIcon(row.private, this.appState, {inline: false})}
+          </div>
+          ${row.profile?.date
+            ? html`<div class="media-list-meta">${row.profile.date}</div>`
+            : ''}
           <div class="media-list-meta">${row.gramps_id}</div>
           <div class="media-list-meta">
+            ${this._('Last changed')}:
             ${prettyTimeDiffTimestamp(row.change, this.appState.i18n.lang)}
           </div>
           ${row.extended?.tags?.length
             ? html`<div class="tags-row">
-                ${row.extended.tags.map(
-                  tag => html`<span
-                    class="tag-chip"
-                    style="--tag-color:${colorToCss(
-                      tag.color
-                    )};--tag-color-bg:${colorToCss(tag.color, 0.1)}"
-                    >${tag.name}</span
-                  >`
-                )}
+                <grampsjs-tag-chips
+                  dense
+                  .data="${row.extended.tags}"
+                ></grampsjs-tag-chips>
               </div>`
             : ''}
         </div>
@@ -336,10 +428,10 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   _renderSortControl() {
     const sortKey = this._sort ? this._sort.substring(1) : 'change'
     const isAscending = this._sort.startsWith('+')
-    const iconColor = 'var(--grampsjs-color-icon-selected)'
     return html`
       <md-filled-select
-        label="${this._('Sort by')}"
+        aria-label="${this._('Sort by')}"
+        title="${this._('Sort by')}"
         @change="${this._handleSortKeyChange}"
       >
         ${this._columns
@@ -363,7 +455,6 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
         <grampsjs-icon
           path="${isAscending ? mdiSortAscending : mdiSortDescending}"
           height="24"
-          color="${iconColor}"
         ></grampsjs-icon>
       </md-icon-button>
       <grampsjs-tooltip for="btn-sort-direction" .appState="${this.appState}">
@@ -384,12 +475,21 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
     this._sort = `${direction}${this._sort.substring(1)}`
   }
 
-  _renderTile(row) {
+  _renderTile(row, index) {
     if (!row) {
       return ''
     }
+    const selected = this._selectionMode && this._isSelected(row.handle)
     return html`
-      <div class="tile">
+      <div
+        class="tile${selected ? ' selected' : ''}"
+        role="${this._selectionMode ? 'checkbox' : 'button'}"
+        aria-checked="${this._selectionMode ? String(selected) : nothing}"
+        aria-label="${row.desc || row.gramps_id}"
+        tabindex="0"
+        @click="${() => this._handleTileClick(index)}"
+        @keydown="${clickKeyHandler}"
+      >
         <grampsjs-img
           handle="${row.handle}"
           size="300"
@@ -397,14 +497,73 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
           cover
           mime="${row.mime}"
           checksum="${row.checksum}"
-          @click="${() => this._handleImageClick(row)}"
         ></grampsjs-img>
+        ${this._selectionMode
+          ? html`<div class="tile-check">
+              <md-checkbox
+                ?checked="${selected}"
+                tabindex="-1"
+                aria-hidden="true"
+              ></md-checkbox>
+            </div>`
+          : ''}
       </div>
     `
   }
 
-  _handleImageClick(row) {
-    fireEvent(this, 'nav', {path: `media/${row.gramps_id}`})
+  _handleTileClick(index) {
+    if (this._selectionMode) {
+      this._toggleSelected(index)
+      return
+    }
+    this._lightboxIndex = index
+    this.renderRoot.querySelector('grampsjs-view-media-lightbox')?.open()
+  }
+
+  // At either end of the page, the lightbox moves on to the adjacent page
+  _handleLightboxLeft(e) {
+    if (e.detail?.id !== 'gallery-lightbox' || this._lightboxPending) return
+    if (this._lightboxIndex > 0) {
+      this._lightboxIndex -= 1
+    } else if (this._page > 1) {
+      this._lightboxPending = 'last'
+      this._page -= 1
+    }
+  }
+
+  _handleLightboxRight(e) {
+    if (e.detail?.id !== 'gallery-lightbox' || this._lightboxPending) return
+    if (this._lightboxIndex < this._rawData.length - 1) {
+      this._lightboxIndex += 1
+    } else if (this._page < this._pages) {
+      this._lightboxPending = 'first'
+      this._page += 1
+    }
+  }
+
+  // Picks the media on a newly loaded page before it renders, so the
+  // lightbox never receives the handle at the previous index
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    // the adjacent page has loaded, or failed to load
+    if (this._lightboxPending && changed.has('loading') && !this.loading) {
+      this._lightboxIndex =
+        this._lightboxPending === 'first' ? 0 : this._rawData.length - 1
+      this._lightboxPending = null
+    }
+  }
+
+  _handleRectClick(e) {
+    fireEvent(this, 'nav', {path: e.detail.target})
+  }
+
+  // the view mode is a setting of the browser, shared by all trees
+  get _galleryView() {
+    return this.appState?.settings?.mediaView !== 'list'
+  }
+
+  _setGalleryView(gallery) {
+    this.appState.updateSettings({mediaView: gallery ? 'gallery' : 'list'})
   }
 
   _renderViewButton() {
@@ -414,14 +573,12 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
       <md-icon-button
         id="btn-view-grid"
         aria-label="${this._('Gallery view')}"
-        @click="${() => {
-          this.altView = true
-        }}"
+        @click="${() => this._setGalleryView(true)}"
       >
         <grampsjs-icon
           path="${mdiViewGrid}"
           height="28"
-          color="${this.altView ? activeColor : inactiveColor}"
+          color="${this._galleryView ? activeColor : inactiveColor}"
         ></grampsjs-icon>
       </md-icon-button>
       <grampsjs-tooltip for="btn-view-grid" .appState="${this.appState}">
@@ -430,14 +587,12 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
       <md-icon-button
         id="btn-view-list"
         aria-label="${this._('List view')}"
-        @click="${() => {
-          this.altView = false
-        }}"
+        @click="${() => this._setGalleryView(false)}"
       >
         <grampsjs-icon
           path="${mdiViewList}"
           height="28"
-          color="${!this.altView ? activeColor : inactiveColor}"
+          color="${!this._galleryView ? activeColor : inactiveColor}"
         ></grampsjs-icon>
       </md-icon-button>
       <grampsjs-tooltip for="btn-view-list" .appState="${this.appState}">

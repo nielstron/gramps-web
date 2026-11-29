@@ -5,16 +5,17 @@ import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
 import {fireEvent} from '../util.js'
+import {awaitTaskResponse, showUploadProgress} from '../taskResponse.js'
 import './GrampsjsFormUpload.js'
 import './GrampsjsTaskProgressIndicator.js'
 import './GrampsjsImportPreviewDialog.js'
+import './GrampsjsImportCounts.js'
+import './GrampsjsImportExportReport.js'
+import './GrampsjsHelpButton.js'
+import './GrampsjsDocButton.js'
+import './GrampsjsHomePerson.js'
 
-const STATE_ERROR = -1
-const STATE_INITIAL = 0
-const STATE_READY = 1
-const STATE_PREVIEWING = 2
-const STATE_PROGRESS = 3
-const STATE_DONE = 4
+const fileExtension = file => file.name.split('.').pop().toLowerCase()
 
 export class GrampsjsImport extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -24,34 +25,62 @@ export class GrampsjsImport extends GrampsjsAppStateMixin(LitElement) {
         .hidden {
           display: none;
         }
+
+        /* error messages from the backend can span several lines */
+        .alert.error.multiline {
+          white-space: pre-line;
+        }
       `,
     ]
   }
 
   static get properties() {
     return {
-      _state: {type: Object},
-      _mediaState: {type: Object},
+      _file: {type: Object},
+      _busy: {type: Boolean},
       _uploadHint: {type: String},
-      _previewCounts: {type: Object},
+      _importResult: {type: Object},
+      _importError: {type: String},
+      _askHomePerson: {type: Boolean},
+      homePersonDetails: {type: Object},
+      homePersonMissing: {type: Boolean},
     }
   }
 
   constructor() {
     super()
-    this._state = 0
+    this.homePersonDetails = {}
+    this.homePersonMissing = false
+    // The selected file, if it can be imported.
+    this._file = null
+    this._busy = false
     this._uploadHint = ''
-    this._previewCounts = {}
-    // Non-reactive: whether the in-flight #progress-tree task is the
-    // dry_run preview or the real import — both use the same Celery task
-    // (import_file), so a single shared indicator/taskName is used for
-    // both, and this flag decides which handler its completion routes to.
-    this._previewPending = false
+    this._importResult = null
+    this._importError = ''
+    // Whether no home person was set when the import finished
+    this._askHomePerson = false
+    // Token of the running preview and import. Selecting another file
+    // replaces it, so a run whose task never reports back blocks nothing;
+    // the replaced run stops at its next step.
+    this._op = null
   }
 
   render() {
     return html`
-      <h3>${this._('Import Family Tree')}</h3>
+      <h3>
+        ${this._('Import Family Tree')}
+        <grampsjs-help-button
+          path="administration/import/"
+          .appState="${this.appState}"
+        ></grampsjs-help-button>
+      </h3>
+
+      <p>
+        ${this._(
+          'Supported formats: %s',
+          'Gramps XML (.gramps), GEDCOM (.ged), GeneWeb (.gw), Pro-Gen (.def), vCard (.vcf), CSV (.csv)'
+        )}
+      </p>
 
       <p>
         <grampsjs-form-upload
@@ -63,163 +92,237 @@ export class GrampsjsImport extends GrampsjsAppStateMixin(LitElement) {
         ></grampsjs-form-upload>
       </p>
       ${this._uploadHint ? html`${this._uploadHint}` : ''}
-      <p>
+      <p class="button-row">
         <md-filled-button
           type="submit"
           @click="${this._submit}"
-          ?disabled=${this._state !== STATE_READY}
+          ?disabled=${!this._file || this._busy}
           >${this._('Import')}</md-filled-button
         >
         <grampsjs-task-progress-indicator
           id="progress-tree"
-          taskName="importFile"
-          ?open="${this._state !== STATE_INITIAL &&
-          this._state !== STATE_READY}"
-          class="button"
+          .taskName="${this._busy ? '' : 'importFile'}"
           size="20"
           hideAfter="0"
           .appState="${this.appState}"
-          @task:complete="${this._handleTaskComplete}"
-          @task:error="${this._handleTaskError}"
+          @task:complete="${this._handleOtherTaskComplete}"
         ></grampsjs-task-progress-indicator>
       </p>
+      ${this._importError
+        ? html`<p class="alert error multiline">${this._importError}</p>`
+        : ''}
+      ${this._renderImportResult()}
       <grampsjs-import-preview-dialog
         .appState="${this.appState}"
-        .counts="${this._previewCounts}"
-        @import-confirmed="${this._handleImportConfirmed}"
       ></grampsjs-import-preview-dialog>
     `
   }
 
+  _renderZipHint() {
+    return html`<div class="alert error">
+      ${this._('ZIP archives cannot be imported.')}
+      ${this._(
+        'If it contains a GEDCOM (.ged) file, unzip it and upload that file.'
+      )}
+      <grampsjs-doc-button
+        path="administration/import/"
+        label="${this._('How to fix this')}"
+        .appState="${this.appState}"
+      ></grampsjs-doc-button>
+    </div>`
+  }
+
+  _renderImportResult() {
+    if (!this._importResult) {
+      return ''
+    }
+    return html`
+      <div class="card">
+        <p>${this._('The import has completed.')}</p>
+        <grampsjs-import-counts
+          .appState="${this.appState}"
+          .counts="${this._importResult}"
+        ></grampsjs-import-counts>
+        ${this._renderMediaHint()} ${this._renderNextSteps()}
+        <grampsjs-import-export-report
+          .appState="${this.appState}"
+          .messages="${this._importResult.messages}"
+          heading="${this._('Report')}"
+          filename="import-report.txt"
+          collapsed
+        ></grampsjs-import-export-report>
+      </div>
+    `
+  }
+
+  // A family tree file only refers to media files by path, so their files are
+  // uploaded in the media import below the tree import.
+  _renderMediaHint() {
+    if (!this._importResult?.media) {
+      return ''
+    }
+    return html`<p>
+      ${this._(
+        'Media files are imported separately, under %s.',
+        this._('Import Media Files')
+      )}
+    </p>`
+  }
+
+  // Without a home person, the family tree chart has no one to start from,
+  // so after importing people the user is asked to choose one.
+  _renderNextSteps() {
+    if (!this._importResult?.people || !this._askHomePerson) {
+      return ''
+    }
+    return html`<grampsjs-home-person
+      .appState="${this.appState}"
+      .homePersonDetails=${this.homePersonDetails}
+      .homePersonMissing=${this.homePersonMissing}
+      .homePersonGrampsId="${this.appState.settings?.homePerson ?? ''}"
+    ></grampsjs-home-person>`
+  }
+
+  // Previews the selected file, asks for confirmation and imports it.
   async _submit() {
-    if (this._state === STATE_READY) {
-      const uploadForm = this.shadowRoot.querySelector('#upload-tree')
-      const ext = uploadForm.file.name.split('.').pop().toLowerCase()
-      await this._submitPreview(ext, uploadForm.file)
-    }
-  }
-
-  async _submitPreview(ext, file) {
-    this._state = STATE_PREVIEWING
-    this._previewPending = true
-    const prog = this.renderRoot.querySelector('#progress-tree')
-    prog.reset()
-    prog.open = true
-
-    const res = await this.appState.apiPost(
-      `/api/importers/${ext}/file?dry_run=true`,
-      file,
-      {isJson: false, dbChanged: false}
-    )
-    if ('error' in res) {
-      this._previewPending = false
-      prog.setError()
-      prog.errorMessage = this._(res.error)
-      this._handleCompleted(STATE_ERROR)
+    const file = this._file
+    if (!file || this._busy) {
       return
     }
-    if ('task' in res) {
-      const taskId = res.task?.id || ''
-      if (taskId) {
-        this.appState.registerTask(taskId, 'Preview Import', {
-          taskName: 'importFile',
-        })
-      }
-      prog.taskId = taskId
+    const op = {}
+    this._op = op
+    this._busy = true
+    this._importResult = null
+    this._importError = ''
+
+    const preview = await this._post(op, file, true)
+    if (this._op !== op) {
       return
     }
-    prog.open = false
-    this._state = STATE_READY
-    // A plain 200 response is wrapped as {data, total_count, etag} by
-    // apiPutPostDelete (only the 202/task shape returns the body as-is).
-    this._showPreview(res.data)
+    if (preview.error !== undefined) {
+      this._finish()
+      return
+    }
+    this.renderRoot.querySelector('#progress-tree').open = false
+    const confirmed = await this.renderRoot
+      .querySelector('grampsjs-import-preview-dialog')
+      .confirm(preview.data)
+    if (this._op !== op) {
+      return
+    }
+    if (!confirmed) {
+      this._op = null
+      this._busy = false
+      return
+    }
+
+    const imported = await this._post(op, file, false)
+    if (imported?.data) {
+      fireEvent(this, 'db:changed', {})
+    }
+    if (this._op !== op) {
+      return
+    }
+    this._importResult = imported.data ?? null
+    this._askHomePerson = !this.appState.settings?.homePerson
+    this._finish()
   }
 
-  _showPreview(counts) {
-    this._previewPending = false
-    this._state = STATE_READY
-    this._previewCounts = counts || {}
-    this.renderRoot.querySelector('grampsjs-import-preview-dialog').show()
-  }
-
-  async _handleImportConfirmed() {
-    const uploadForm = this.shadowRoot.querySelector('#upload-tree')
-    if (!uploadForm.file) return
-    const ext = uploadForm.file.name.split('.').pop().toLowerCase()
-    await this._submitTree(ext, uploadForm.file)
-  }
-
-  async _submitTree(ext, file) {
-    this._state = STATE_PROGRESS
-    this._previewPending = false
+  // Posts the file to the importer and resolves with its outcome ({data} or
+  // {error}). If the run was replaced before the response arrived, resolves
+  // with null and leaves the indicator to the new run.
+  async _post(op, file, dryRun) {
     const prog = this.renderRoot.querySelector('#progress-tree')
+    // Detach from the task of a replaced or previous run, so its status
+    // updates do not overwrite this upload's progress. While busy, the
+    // indicator has no taskName, so it does not reattach to such a task by
+    // name either; the run attaches its own task. Changing the task ID
+    // resets and closes the indicator on its next update, so wait for it.
+    if (prog.taskId) {
+      prog.taskId = ''
+      await prog.updateComplete
+      if (this._op !== op) {
+        return null
+      }
+    }
     prog.reset()
     prog.open = true
-
+    const query = dryRun ? '?dry_run=true' : ''
     const res = await this.appState.apiPost(
-      `/api/importers/${ext}/file`,
+      `/api/importers/${fileExtension(file)}/file${query}`,
       file,
-      {isJson: false, dbChanged: false}
-    )
-    if ('error' in res) {
-      prog.setError()
-      prog.errorMessage = this._(res.error)
-      this._handleCompleted(STATE_ERROR)
-    } else if ('task' in res) {
-      const taskId = res.task?.id || ''
-      prog.taskId = taskId
-      if (taskId) {
-        this.appState.registerTask(taskId, 'Import', {taskName: 'importFile'})
+      {
+        isJson: false,
+        dbChanged: false,
+        // the page shows the import's progress and outcome itself
+        saving: false,
+        onUploadProgress: fraction => {
+          if (this._op === op) {
+            showUploadProgress(this.appState, prog, fraction)
+          }
+        },
       }
-    } else {
-      prog.setComplete()
-      this._handleSuccess()
+    )
+    if (this._op !== op) {
+      return null
     }
-  }
-
-  // Both the preview (dry_run) and the real import run as the same Celery
-  // task (import_file) and share the #progress-tree indicator/taskName, so
-  // this dispatches its completion to whichever is actually in flight.
-  _handleTaskComplete(e) {
-    if (this._previewPending) {
-      const counts = JSON.parse(e.detail?.status?.result || '{}')
-      this._showPreview(counts)
-    } else {
-      this._handleSuccess()
+    const outcome = await awaitTaskResponse(this.appState, res, {
+      prog,
+      label: dryRun ? 'Preview Import' : 'Import',
+      taskName: 'importFile',
+    })
+    // a replaced run still reports its outcome, but not its error
+    if (outcome.error !== undefined && this._op === op) {
+      const error = outcome.error || this._('Import failed')
+      prog.errorMessage = error
+      this._importError = error
     }
+    return outcome
   }
 
-  _handleTaskError() {
-    this._previewPending = false
-    this._handleCompleted(STATE_ERROR)
-  }
-
-  _handleSuccess() {
-    this._handleCompleted(STATE_DONE)
-    fireEvent(this, 'db:changed', {})
-  }
-
-  _handleCompleted(state) {
-    this._state = state
-    const uploadForm = this.shadowRoot.querySelector('#upload-tree')
-    uploadForm.reset()
+  _finish() {
+    this._op = null
+    this._busy = false
+    this._file = null
     this._uploadHint = ''
+    this.renderRoot.querySelector('#upload-tree').reset()
+  }
+
+  // The indicator also shows import tasks this component did not start, e.g.
+  // after a reload. Whether such a task was a preview is unknown, so its
+  // result is not shown; refreshing is harmless either way. Completions of a
+  // running preview or import are handled by _submit.
+  _handleOtherTaskComplete() {
+    if (!this._busy) {
+      fireEvent(this, 'db:changed', {})
+    }
   }
 
   _handleUploadChanged() {
     const uploadForm = this.shadowRoot.querySelector('#upload-tree')
+    this._importError = ''
+    this._op = null
+    this._busy = false
+    this._file = null
+    this._importResult = null
+    const prog = this.renderRoot.querySelector('#progress-tree')
+    prog.reset()
+    prog.open = false
     if (!uploadForm.file?.name) {
       this._uploadHint = ''
-      this._state = STATE_INITIAL
       return
     }
 
-    const ext = uploadForm.file.name.split('.').pop().toLowerCase()
+    const ext = fileExtension(uploadForm.file)
+    // a GEDZip file (.gdz) is a ZIP archive, too
+    if (ext === 'zip' || ext === 'gdz') {
+      this._uploadHint = this._renderZipHint()
+      return
+    }
     if (!['gpkg', 'gramps', 'gw', 'def', 'vcf', 'csv', 'ged'].includes(ext)) {
       this._uploadHint = html`<p class="alert error">
         ${this._('Unsupported format')}
       </p>`
-      this._state = STATE_INITIAL
       return
     }
     if (ext === 'gpkg') {
@@ -231,19 +334,10 @@ export class GrampsjsImport extends GrampsjsAppStateMixin(LitElement) {
           'Please upload a file in Gramps XML (.gramps) format without media files.'
         )}
       </p>`
-      this._state = STATE_INITIAL
       return
     }
-    if (ext !== 'gramps') {
-      this._uploadHint = html`<p class="alert warn">
-        ${this._(
-          'If you intend to synchronize an existing Gramps database with Gramps Web, use the Gramps XML (.gramps) format instead.'
-        )}
-      </p>`
-    } else {
-      this._uploadHint = ''
-    }
-    this._state = STATE_READY
+    this._uploadHint = ''
+    this._file = uploadForm.file
   }
 }
 

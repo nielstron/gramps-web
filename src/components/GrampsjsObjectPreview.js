@@ -3,7 +3,6 @@ import {mdiOpenInNew} from '@mdi/js'
 
 import '@material/web/iconbutton/icon-button.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {fireEvent} from '../util.js'
 import {appUrl} from '../appUrl.js'
 import './GrampsjsIcon.js'
 import './GrampsjsPerson.js'
@@ -40,9 +39,9 @@ const POPUP_HEIGHT_BY_TYPE = {
 const POPUP_WIDTH_BY_TYPE = {
   person: 400,
 }
+
 // Capped to a fraction of the viewport so that on small screens the popup
 // leaves most of the page visible.
-
 function getPopupHeight(objectType) {
   const height = POPUP_HEIGHT_BY_TYPE[objectType] ?? POPUP_HEIGHT
   return Math.min(
@@ -153,12 +152,9 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
     this._showTimer = null
     this._hideTimer = null
     this._mouseInPopup = false
+    this._pinned = false
     this._boundShow = this._handleShow.bind(this)
     this._boundHide = this._handleHide.bind(this)
-    this._boundOutsidePointerDown = this._handleOutsidePointerDown.bind(this)
-    this._boundNav = () => {
-      this._visible = false
-    }
     this._boundDbChanged = () => {
       this._cache.clear()
     }
@@ -170,33 +166,35 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     window.addEventListener('object:preview-show', this._boundShow)
     window.addEventListener('object:preview-hide', this._boundHide)
-    window.addEventListener('pointerdown', this._boundOutsidePointerDown, true)
-    window.addEventListener('nav', this._boundNav)
     window.addEventListener('db:changed', this._boundDbChanged)
     window.addEventListener('pointerdown', this._boundOutsideInput, true)
     window.addEventListener('wheel', this._boundOutsideInput, {
       capture: true,
       passive: true,
     })
-    window.addEventListener('keydown', this._boundKeyDown)
+    window.addEventListener('keydown', this._boundKeyDown, true)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     window.removeEventListener('object:preview-show', this._boundShow)
     window.removeEventListener('object:preview-hide', this._boundHide)
-    window.removeEventListener(
-      'pointerdown',
-      this._boundOutsidePointerDown,
-      true
-    )
-    window.removeEventListener('nav', this._boundNav)
     window.removeEventListener('db:changed', this._boundDbChanged)
     window.removeEventListener('pointerdown', this._boundOutsideInput, true)
     window.removeEventListener('wheel', this._boundOutsideInput, true)
-    window.removeEventListener('keydown', this._boundKeyDown)
+    window.removeEventListener('keydown', this._boundKeyDown, true)
     clearTimeout(this._showTimer)
     clearTimeout(this._hideTimer)
+  }
+
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    // Going to another page hides the preview
+    const previous = changed.get('appState')
+    if (previous && previous.path !== this.appState.path) {
+      this._pinned = false
+      this._visible = false
+    }
   }
 
   _cacheKey(objectType, grampsId) {
@@ -208,9 +206,22 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
   // cursor across many chart nodes in quick succession) resolves to a
   // single preview once the cursor settles on one target for SHOW_DELAY ms
   // (CHART_SHOW_DELAY ms in charts).
+  //
+  // A `pinned` preview, opened by a click, shows at once and stays open when
+  // the pointer leaves its anchor or the popup, and other previews do not
+  // replace it. A press outside the popup, a wheel event or Escape closes it.
   _handleShow(e) {
     const detail = e.detail
     clearTimeout(this._showTimer)
+    if (detail.pinned) {
+      clearTimeout(this._hideTimer)
+      this._pinned = true
+      this._showPreview(detail)
+      return
+    }
+    if (this._pinned) {
+      return
+    }
     // Returning to the anchor of the open popup keeps it open. When moving to
     // a different object, the open popup still closes after HIDE_DELAY, so it
     // does not linger over the chart while the new preview is pending.
@@ -251,7 +262,7 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
 
   _handleHide() {
     clearTimeout(this._showTimer)
-    if (this._mouseInPopup) return
+    if (this._mouseInPopup || this._pinned) return
     this._hideTimer = setTimeout(() => {
       this._visible = false
     }, HIDE_DELAY)
@@ -264,6 +275,7 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
     clearTimeout(this._showTimer)
     clearTimeout(this._hideTimer)
     this._mouseInPopup = false
+    this._pinned = false
     this._visible = false
   }
 
@@ -275,16 +287,12 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
     this._hideNow()
   }
 
+  // Listens in the capture phase so that an Escape that closes a visible popup
+  // does nothing else, e.g. close the navigation drawer when it has focus.
   _handleKeyDown(e) {
-    if (e.key === 'Escape') this._hideNow()
-  }
-
-  _handleOutsidePointerDown(event) {
-    if (!this._visible || event.composedPath().includes(this)) return
-    clearTimeout(this._showTimer)
-    clearTimeout(this._hideTimer)
-    this._mouseInPopup = false
-    this._visible = false
+    if (e.key !== 'Escape') return
+    if (this._visible) e.stopPropagation()
+    this._hideNow()
   }
 
   _position(anchorRect) {
@@ -376,14 +384,10 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
 
   _handlePopupMouseLeave() {
     this._mouseInPopup = false
+    if (this._pinned) return
     this._hideTimer = setTimeout(() => {
       this._visible = false
     }, HIDE_DELAY)
-  }
-
-  _handleOpen() {
-    this._visible = false
-    fireEvent(this, 'nav', {path: `${this._objectType}/${this._grampsId}`})
   }
 
   _renderContent() {
@@ -463,7 +467,7 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
       >
         <md-icon-button
           id="open-btn"
-          @click="${this._handleOpen}"
+          href="${appUrl(`/${this._objectType}/${this._grampsId}`)}"
           title="${this._('_Open')}"
           aria-label="${this._('_Open')}"
         >

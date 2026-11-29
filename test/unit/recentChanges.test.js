@@ -10,7 +10,8 @@ describe('recent changes dashboard view', () => {
     const view = new GrampsjsViewRecentlyChanged()
 
     expect(view.getUrl()).toBe(
-      '/api/views/recent-changes?since=1768564000&limit=8'
+      '/api/views/recent-changes?since=1768564000&limit=8' +
+        '&type=person,family,event,place,source,citation,repository,note,media'
     )
   })
 })

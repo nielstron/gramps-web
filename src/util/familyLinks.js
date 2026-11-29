@@ -2,6 +2,8 @@
 // duplicate families. Every uncertain decision is based on freshly loaded
 // family links; the chart's person object is only a fallback.
 
+import {toWritableObject} from '../util.js'
+
 const PERSON_RELATIONS_EXTEND =
   'family_list,parent_family_list,primary_parent_family'
 
@@ -15,11 +17,6 @@ const MERGED_LIST_FIELDS = [
   'note_list',
   'tag_list',
 ]
-
-function cleanFamily(familyData) {
-  const {extended, profile, backlinks, formatted, ...clean} = familyData
-  return clean
-}
 
 // gender: 0 = Female → mother slot, 1 = Male → father slot
 // Unknown/Other genders fall back to father slot.
@@ -107,9 +104,9 @@ function isUnknownType(type) {
 }
 
 function mergeFamilyObjects(target, sources) {
-  const merged = cleanFamily(target)
+  const merged = toWritableObject(target)
   for (const source of sources) {
-    const cleanSource = cleanFamily(source)
+    const cleanSource = toWritableObject(source)
     for (const field of MERGED_LIST_FIELDS) {
       if (field in merged || field in cleanSource) {
         merged[field] = mergeList(merged[field], cleanSource[field])
@@ -285,7 +282,7 @@ export async function linkParent(
   const existing = parentFamilies.find(family =>
     familyHasParent(family, parentHandle)
   )
-  if (existing) return {data: cleanFamily(existing)}
+  if (existing) return {data: toWritableObject(existing)}
 
   const parentFamily =
     child.extended?.primary_parent_family ?? parentFamilies[0]
@@ -350,7 +347,7 @@ export async function linkParentToFamily(
 
   const slot = `${role}_handle`
   const otherSlot = role === 'father' ? 'mother_handle' : 'father_handle'
-  if (family[slot] === parentHandle) return {data: cleanFamily(family)}
+  if (family[slot] === parentHandle) return {data: toWritableObject(family)}
   if (family[slot]) return {error: `The family already has a ${role}.`}
   if (family[otherSlot] === parentHandle) {
     return {error: 'One person cannot occupy both parent slots.'}
@@ -375,7 +372,7 @@ export async function linkChild(
   const localExisting = localFamilies.find(family =>
     familyHasChild(family, childHandle)
   )
-  if (localExisting) return {data: cleanFamily(localExisting)}
+  if (localExisting) return {data: toWritableObject(localExisting)}
 
   const [parentResult, childResult] = await Promise.all([
     freshPerson(appState, personData.handle, personData),
@@ -387,7 +384,7 @@ export async function linkChild(
   const childFamily = childResult.data?.extended?.primary_parent_family
   if (childFamily?.handle) {
     if (familyHasParent(childFamily, personData.handle)) {
-      return {data: cleanFamily(childFamily)}
+      return {data: toWritableObject(childFamily)}
     }
     const slot = availableParentSlot(childFamily, parent.gender)
     if (slot) {
@@ -411,7 +408,7 @@ export async function linkChild(
   const existing = existingFamilies.find(family =>
     familyHasChild(family, childHandle)
   )
-  if (existing) return {data: cleanFamily(existing)}
+  if (existing) return {data: toWritableObject(existing)}
   if (existingFamilies.length === 1) {
     return saveReconciledFamily(appState, existingFamilies[0], [], {
       childHandle,
@@ -465,7 +462,7 @@ export async function linkChildToFamily(
     return {error: 'A parent in a family cannot also be its child.'}
   }
   if (familyHasChild(family, childHandle)) {
-    return {data: cleanFamily(family)}
+    return {data: toWritableObject(family)}
   }
 
   return saveReconciledFamily(appState, family, [], {
@@ -501,7 +498,7 @@ export async function linkSibling(
   const shared = personFamilies.find(family =>
     siblingFamilies.some(other => other.handle === family.handle)
   )
-  if (shared) return {data: cleanFamily(shared)}
+  if (shared) return {data: toWritableObject(shared)}
 
   const target = personFamilies[0] ?? siblingFamilies[0]
   if (target) {
@@ -534,7 +531,7 @@ export async function linkSpouse(appState, personData, spouseHandle, relType) {
       familyHasParent(family, spouseHandle)
   )
   if (localCouple) {
-    if (!relType) return {data: cleanFamily(localCouple)}
+    if (!relType) return {data: toWritableObject(localCouple)}
     return saveReconciledFamily(appState, localCouple, [], {type: relType})
   }
 
@@ -554,7 +551,7 @@ export async function linkSpouse(appState, personData, spouseHandle, relType) {
       familyHasParent(family, spouseHandle)
   )
   if (existingCouple) {
-    if (!relType) return {data: cleanFamily(existingCouple)}
+    if (!relType) return {data: toWritableObject(existingCouple)}
     return saveReconciledFamily(appState, existingCouple, [], {type: relType})
   }
 

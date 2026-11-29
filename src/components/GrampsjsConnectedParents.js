@@ -1,11 +1,13 @@
 import {css, html} from 'lit'
 
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
-import {fireEvent} from '../util.js'
 import {renderPersonAvatar, renderPersonDates} from './personListUtils.js'
 import {personListItemStyles} from '../SharedStyles.js'
+import {getSymbols} from '../symbols.js'
+import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 import '@material/web/list/list.js'
 import '@material/web/list/list-item.js'
+import {appUrl} from '../appUrl.js'
 
 export class GrampsjsConnectedParents extends GrampsjsConnectedComponent {
   static get styles() {
@@ -78,14 +80,15 @@ export class GrampsjsConnectedParents extends GrampsjsConnectedComponent {
   _renderParent(personProfile, extPerson) {
     return html`
       <md-list-item
-        type="button"
-        @click="${() =>
-          fireEvent(this, 'nav', {
-            path: `person/${personProfile.gramps_id}`,
-          })}"
+        type="link"
+        href="${appUrl(`/person/${personProfile.gramps_id}`)}"
       >
         ${personProfile.name_given || ''} ${personProfile.name_surname || ''}
-        ${renderPersonDates(personProfile, {showAge: false})}
+        ${renderPrivacyIcon(rowPrivacy(extPerson), this.appState)}
+        ${renderPersonDates(personProfile, {
+          showAge: false,
+          ...getSymbols(this.appState.settings, s => this._(s)),
+        })}
         ${renderPersonAvatar(extPerson, personProfile.sex)}
       </md-list-item>
     `

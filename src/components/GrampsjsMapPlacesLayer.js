@@ -1,5 +1,6 @@
 import {LitElement} from 'lit'
 import {fireEvent} from '../util.js'
+import * as maplibregl from 'maplibre-gl'
 import {
   personRouteColorAt,
   scalePersonRouteRecency,
@@ -229,7 +230,7 @@ class GrampsjsMapPlacesLayer extends LitElement {
 
   _addHandlers() {
     this._removeHandlers()
-    this._popup = new window.maplibregl.Popup({
+    this._popup = new maplibregl.Popup({
       closeButton: false,
       closeOnClick: false,
       offset: 15,

@@ -3,6 +3,8 @@ import {html} from 'lit'
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
 import '../components/GrampsjsMediaObject.js'
 
+import {fileWithMimeType} from '../util.js'
+
 export class GrampsjsViewMedia extends GrampsjsViewObject {
   static get properties() {
     return {
@@ -27,6 +29,7 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
       <grampsjs-media-object
         .data=${this._data}
         .appState="${this.appState}"
+        .actions="${this.renderActions()}"
         .dbInfo=${this.dbInfo}
         ?canEdit="${this.canEdit}"
         ?edit="${this.edit}"
@@ -38,7 +41,8 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
 
   _handleUploadFile(e) {
     const putUrl = `/api/media/${e.detail.handle}/file`
-    this.appState.apiPut(putUrl, e.detail.data, {isJson: false}).then(data => {
+    const file = fileWithMimeType(e.detail.data)
+    this.appState.apiPut(putUrl, file, {isJson: false}).then(data => {
       if ('data' in data) {
         this.error = false
         this._updateData()

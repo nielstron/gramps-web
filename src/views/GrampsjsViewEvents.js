@@ -2,13 +2,11 @@
 Events list view
 */
 
-import {html} from 'lit'
-import '../components/GrampsjsFilterText.js'
-import '../components/GrampsjsFilterType.js'
-import '../components/GrampsjsFilterYears.js'
-import '../components/GrampsjsFilterTags.js'
-import '../components/GrampsjsFilterPrivate.js'
-import {GrampsjsViewObjectsBase} from './GrampsjsViewObjectsBase.js'
+import {
+  GrampsjsViewObjectsBase,
+  privacyColumn,
+  tagsColumn,
+} from './GrampsjsViewObjectsBase.js'
 import {formatDateString} from '../date.js'
 import {
   prettyTimeDiffTimestamp,
@@ -16,6 +14,14 @@ import {
   personTitleFromProfile,
   familyTitleFromProfile,
 } from '../util.js'
+import {
+  associationsFilter,
+  privacyFilter,
+  tagFilter,
+  textFilter,
+  typeFilter,
+  yearsFilter,
+} from '../filterDefinitions.js'
 
 const PRIMARY_ROLES_EN = new Set(['Primary', 'Family'])
 
@@ -29,6 +35,8 @@ export class GrampsjsViewEvents extends GrampsjsViewObjectsBase {
       {name: 'Place', key: 'place', sortKey: 'place'},
       {name: 'Participants', key: 'participants'},
       {name: 'Description', key: 'description', defaultVisible: false},
+      tagsColumn,
+      privacyColumn,
       {name: 'Last changed', key: 'change', sortKey: 'change'},
     ]
     this._objectsName = 'events'
@@ -41,7 +49,7 @@ export class GrampsjsViewEvents extends GrampsjsViewObjectsBase {
   get _fetchUrl() {
     return `/api/events/?locale=${
       this.appState.i18n.lang || 'en'
-    }&profile=participants&keys=gramps_id,profile,description,change,handle`
+    }&profile=participants&keys=gramps_id,profile,description,change,handle,private,extended&extend=tag_list`
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -54,52 +62,32 @@ export class GrampsjsViewEvents extends GrampsjsViewObjectsBase {
     return 'new_event'
   }
 
-  renderFilters() {
-    return html`
-      <grampsjs-filter-years
-        .appState="${this.appState}"
-        dateIndex="1"
-        numArgs="4"
-        label="${this._('Event Year')}"
-        rule="HasData"
-      ></grampsjs-filter-years>
-
-      <grampsjs-filter-type
-        .appState="${this.appState}"
-        label="${this._('Event Type')}"
-        typeName="event_types"
-      ></grampsjs-filter-type>
-
-      <grampsjs-filter-text
-        .appState="${this.appState}"
-        label="Description"
-        rule="HasData"
-        .valueIndex=${3}
-        .numArgs=${4}
-      ></grampsjs-filter-text>
-
-      <grampsjs-filter-text
-        .appState="${this.appState}"
-        label="Place"
-        rule="HasData"
-        .valueIndex=${2}
-        .numArgs=${4}
-      ></grampsjs-filter-text>
-
-      <grampsjs-filter-properties
-        hasCount
-        .appState="${this.appState}"
-        .props="${filterCounts.events}"
-        label="${this._('Associations')}"
-      ></grampsjs-filter-properties>
-
-      <grampsjs-filter-tags .appState="${this.appState}"></grampsjs-filter-tags>
-
-      <grampsjs-filter-private
-        .appState="${this.appState}"
-        rule="EventPrivate"
-      ></grampsjs-filter-private>
-    `
+  get filterDefinitions() {
+    const _ = s => this._(s)
+    return [
+      yearsFilter(_, {
+        label: 'Event Year',
+        rule: 'HasData',
+        index: 1,
+        numArgs: 4,
+      }),
+      typeFilter(_, {label: 'Event Type', typeName: 'event_types'}),
+      textFilter(_, {
+        label: 'Description',
+        rule: 'HasData',
+        index: 3,
+        numArgs: 4,
+      }),
+      textFilter(_, {
+        label: 'Place',
+        rule: 'HasData',
+        index: 2,
+        numArgs: 4,
+      }),
+      associationsFilter(_, filterCounts.events),
+      tagFilter(_),
+      privacyFilter(_, {rule: 'EventPrivate'}),
+    ]
   }
 
   _formatRow(row) {
@@ -117,6 +105,7 @@ export class GrampsjsViewEvents extends GrampsjsViewObjectsBase {
       participants: [...people, ...families].join(', '),
       description: row?.description,
       change: prettyTimeDiffTimestamp(row.change, this.appState.i18n.lang),
+      tags: row?.extended?.tags ?? [],
     }
   }
 }

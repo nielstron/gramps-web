@@ -1,13 +1,9 @@
 import {html} from 'lit'
 
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
-import {
-  fireEvent,
-  objectDescription,
-  objectDetail,
-  objectTypePlural,
-} from '../util.js'
+import {objectDescription, objectDetail, objectTypePlural} from '../util.js'
 import {renderIcon} from '../objectRender.js'
+import {appUrl} from '../appUrl.js'
 
 export class GrampsjsReferences extends GrampsjsEditableList {
   static get properties() {
@@ -48,12 +44,13 @@ export class GrampsjsReferences extends GrampsjsEditableList {
               const detail = objectDetail(
                 type,
                 merged,
-                this.appState.i18n.strings
+                this.appState.i18n.strings,
+                this.appState.settings
               ).trim()
               return html`
                 <md-list-item
-                  type="button"
-                  @click="${() => this._handleClick(type, obj.gramps_id)}"
+                  type="link"
+                  href="${appUrl(`/${this._getItemPath(type, obj.gramps_id)}`)}"
                 >
                   <span>${desc}</span>
                   <span slot="supporting-text">${detail || obj.gramps_id}</span>
@@ -65,10 +62,6 @@ export class GrampsjsReferences extends GrampsjsEditableList {
         `
       )}
     `
-  }
-
-  _handleClick(type, grampsId) {
-    fireEvent(this, 'nav', {path: this._getItemPath(type, grampsId)})
   }
 
   // eslint-disable-next-line class-methods-use-this

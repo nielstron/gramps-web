@@ -2,8 +2,6 @@
 /* eslint-disable class-methods-use-this */
 import {css, html, LitElement} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
-import {keyed} from 'lit/directives/keyed.js'
-import Sortable from 'sortablejs'
 
 import {fireEvent} from '../util.js'
 import {moveToIndex} from '../util/reorder.js'
@@ -20,14 +18,20 @@ import '@material/web/iconbutton/icon-button.js'
 import '@material/web/list/list.js'
 import '@material/web/list/list-item.js'
 
-import {personListItemStyles, sharedStyles} from '../SharedStyles.js'
+import {
+  personListItemStyles,
+  reorderableStyles,
+  sharedStyles,
+} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {DragReorderController} from '../dragReorderController.js'
 
 export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       sharedStyles,
       personListItemStyles,
+      reorderableStyles,
       css`
         md-list.activatable,
         md-list.activatable > * {
@@ -83,7 +87,6 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
 
         .drag-handle {
           cursor: grab;
-          touch-action: none;
           color: var(--grampsjs-body-font-color-50);
         }
 
@@ -91,16 +94,8 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
           cursor: grabbing;
         }
 
-        md-list-item.drag-ghost {
-          opacity: 0.35;
-        }
-
-        md-list-item.drag-chosen {
-          background-color: color-mix(
-            in srgb,
-            var(--md-sys-color-primary) 12%,
-            var(--md-sys-color-surface)
-          );
+        md-list.reorderable > [dragging] {
+          background-color: var(--md-sys-color-surface-container-high);
         }
       `,
     ]
@@ -119,7 +114,6 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
       hasReorder: {type: Boolean},
       reorderAction: {type: String},
       _selectedIndex: {type: Number},
-      _listRenderKey: {type: Number},
     }
   }
 
@@ -134,11 +128,23 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
     this.hasShare = false
     this.hasEdit = false
     this.hasReorder = false
+    // the edit action fired to reorder the list (with the old and new index
+    // in the displayed order); if empty, `listProp` is moved instead
     this.reorderAction = ''
+    // the property of the edited object holding the list, for reordering
+    this.listProp = ''
     this._selectedIndex = -1
-    this._listRenderKey = 0
+    // the optimistically reordered rows, shown until the saved data arrives
     this._dragData = null
-    this._sortable = null
+    this._pendingSelection = null
+    this._dragReorder = new DragReorderController(this, {
+      getContainer: () =>
+        this.edit && this.hasReorder
+          ? this.renderRoot.querySelector('md-list')
+          : null,
+      getCount: () => this.data.length,
+      onMove: (from, to) => this._moveItem(from, to),
+    })
   }
 
   render() {
@@ -151,14 +157,18 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
             ${this.edit || showCreateActions
               ? this._renderActionBtns(showCreateActions)
               : ''}
-            ${keyed(
-              this._listRenderKey,
-              html`<md-list class="${classMap({activatable: this.edit})}">
-                ${this._getDisplayData().map((obj, i, arr) =>
-                  this.row(obj, i, arr)
-                )}
-              </md-list>`
-            )}
+            <md-list
+              class="${classMap({
+                activatable: this.edit,
+                reorderable: this.edit && this.hasReorder,
+              })}"
+              @pointerdown="${this._dragReorder.handlePointerDown}"
+              @dragstart="${this._dragReorder.handleDragStart}"
+            >
+              ${this._getDisplayData().map((obj, i, arr) =>
+                this.row(obj, i, arr)
+              )}
+            </md-list>
           `}
       ${this.dialogContent}
     `
@@ -216,18 +226,24 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
     }
     event.preventDefault()
     event.stopPropagation()
-    this._handleReorder(index, index + direction)
+    this._moveItem(index, index + direction)
   }
 
+  // fires `reorderAction` for a move of the displayed row `oldIndex` to
+  // `newIndex`, showing the new order until the saved data arrives
   _handleReorder(oldIndex, newIndex) {
     const displayData = this._getDisplayData()
     const reordered = moveToIndex(displayData, oldIndex, newIndex)
     if (reordered === displayData) {
       return
     }
+    this._pendingSelection = {
+      index: newIndex,
+      item: JSON.stringify(displayData[oldIndex]),
+    }
     this._dragData = reordered
-    this._listRenderKey += 1
     this._selectedIndex = -1
+    this.requestUpdate()
     fireEvent(
       this,
       'edit:action',
@@ -326,48 +342,58 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
+    if (changed.has('edit') || changed.has('data')) {
+      // the rows under an ongoing drag may have changed
+      this._dragReorder.end()
+    }
     if (changed.has('edit')) {
       this._selectedIndex = -1
+      this._pendingSelection = null
       this.dialogContent = ''
+    } else if (changed.has('data') && this._pendingSelection) {
+      // Select the moved item again at its new position once the reordered
+      // data has arrived. If the move failed, another item is there.
+      const {index, item} = this._pendingSelection
+      if (JSON.stringify(this._getDisplayData()[index]) === item) {
+        this._selectedIndex = index
+      }
+      this._pendingSelection = null
     }
-    this._syncSortable()
   }
 
-  _syncSortable() {
-    const list = this.renderRoot.querySelector('md-list')
-    if (!this._canDragReorder() || !list) {
-      this._destroySortable()
+  _handleUp() {
+    this._moveItem(this._selectedIndex, this._selectedIndex - 1)
+  }
+
+  _handleDown() {
+    this._moveItem(this._selectedIndex, this._selectedIndex + 1)
+  }
+
+  _moveItem(from, to) {
+    const n = this.data?.length ?? 0
+    if (from < 0 || from >= n || to < 0 || to >= n || from === to) {
       return
     }
-    if (this._sortable?.el === list) {
+    if (this.reorderAction) {
+      this._handleReorder(from, to)
       return
     }
-    this._destroySortable()
-    this._sortable = Sortable.create(list, {
-      animation: 150,
-      chosenClass: 'drag-chosen',
-      draggable: 'md-list-item',
-      ghostClass: 'drag-ghost',
-      handle: '.drag-handle',
-      onEnd: event => this._handleReorder(event.oldIndex, event.newIndex),
-    })
-  }
-
-  _destroySortable() {
-    this._sortable?.destroy()
-    this._sortable = null
-  }
-
-  disconnectedCallback() {
-    this._destroySortable()
-    super.disconnectedCallback()
-  }
-
-  _updateSelectionAfterReorder(movedUp) {
-    // Clear selection to avoid highlighting wrong item while API call completes.
-    // The movedUp parameter is provided for subclasses that may want to track
-    // and restore selection after the data updates.
+    // Clear selection to avoid highlighting the wrong item while the API
+    // call completes, and remember the moved item and its new position to
+    // select it again afterwards.
+    this._pendingSelection = {index: to, item: JSON.stringify(this.data[from])}
     this._selectedIndex = -1
+    this._handleMove(from, to)
+  }
+
+  // fires the edit action that moves the item at index `from` to index `to`
+  _handleMove(from, to) {
+    fireEvent(this, 'edit:action', {
+      action: 'moveListItem',
+      prop: this.listProp,
+      index: from,
+      to,
+    })
   }
 
   _handleActionClick(e, action, handle) {

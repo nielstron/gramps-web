@@ -1,5 +1,6 @@
 import {LitElement} from 'lit'
 import {fireEvent, getGregorianYears, isDateBetweenYears} from '../util.js'
+import * as maplibregl from 'maplibre-gl'
 
 const SOURCE_ID = 'person-lines'
 const LAYER_ID = 'person-lines-layer'
@@ -479,7 +480,7 @@ class GrampsjsMapPersonLinesLayer extends LitElement {
     if (!text) return
     this._map.getCanvas().style.cursor = 'pointer'
     if (!this._popup) {
-      this._popup = new window.maplibregl.Popup({
+      this._popup = new maplibregl.Popup({
         closeButton: false,
         closeOnClick: false,
         offset: 14,

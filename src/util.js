@@ -49,10 +49,15 @@ import {
   mdiRoad,
   mdiBarn,
   mdiBookOpenVariant,
+  mdiFile,
+  mdiFileMusic,
+  mdiFileVideo,
+  mdiMap,
 } from '@mdi/js'
 import {renderIconSvg, ringsIconPath} from './icons.js'
 import './components/GrampsjsIcon.js'
 import {frontendLanguages} from './strings.js'
+import {getSymbols} from './symbols.js'
 
 import {formatDateString} from './date.js'
 dayjs.extend(relativeTime)
@@ -64,6 +69,16 @@ export const emptyDate = {
   quality: 0,
   dateval: [0, 0, 0, false],
   sortval: 0,
+}
+
+// Whether the tree holds no objects of any kind, per the object counts in
+// /api/metadata/. Unknown counts are not taken for an empty tree.
+export function treeIsEmpty(dbInfo) {
+  const counts = dbInfo?.object_counts
+  if (!counts) {
+    return false
+  }
+  return Object.values(counts).every(count => !count)
 }
 
 export function translate(strings, s) {
@@ -94,6 +109,19 @@ export function personProfileDisplayName(profile) {
     profile?.name ||
     ''
   )
+}
+
+// Handles of a person's own events and of the events of the families the
+// person is a parent in, without repeats. Family events need
+// `person.extended.families`, i.e. the person fetched with `extend=family_list`.
+export function personAndFamilyEventHandles(person) {
+  const refs = [
+    ...(person?.event_ref_list ?? []),
+    ...(person?.extended?.families ?? []).flatMap(
+      family => family?.event_ref_list ?? []
+    ),
+  ]
+  return [...new Set(refs.map(ref => ref.ref).filter(Boolean))]
 }
 
 function displaySurname(surname) {
@@ -144,17 +172,17 @@ export function citationTitleFromProfile(citationProfile) {
   if (!citationProfile.source?.title) {
     return ''
   }
-  return `${citationProfile.source?.title || ''}
-          ${citationProfile.page ? ` (${citationProfile.page})` : ''}`
+  const {title} = citationProfile.source
+  return citationProfile.page ? `${title} (${citationProfile.page})` : title
 }
 
 export function eventTitleFromProfile(eventProfile, date = true) {
-  if (eventProfile.summary) {
-    return html`${eventProfile.summary}${date && eventProfile.date
-      ? ` (${eventProfile.date})`
-      : ''}`
+  if (!eventProfile.summary) {
+    return ''
   }
-  return ''
+  return date && eventProfile.date
+    ? `${eventProfile.summary} (${eventProfile.date})`
+    : eventProfile.summary
 }
 
 export function getName(obj, type) {
@@ -179,6 +207,19 @@ export function getName(obj, type) {
       return ''
   }
 }
+
+// The Gramps primary object types, which have pages of their own
+export const primaryObjectTypes = [
+  'person',
+  'family',
+  'event',
+  'place',
+  'source',
+  'citation',
+  'repository',
+  'note',
+  'media',
+]
 
 export const objectIconPath = {
   person: mdiAccount,
@@ -308,6 +349,43 @@ export const objectTypeToEndpoint = {
   object: 'objects',
 }
 
+// Strip the keys the API adds to an object it returns, leaving the object as
+// Gramps stores it, ready to send back in a PUT
+export function toWritableObject(obj) {
+  const {extended, profile, backlinks, formatted, ...writable} = obj
+  return writable
+}
+
+/*
+Change the references to an event in a participant's event list.
+
+`change` is one of
+- `{action: 'add', role}`: add a reference with this role
+- `{action: 'update', occurrence, data}`: merge data into a reference
+- `{action: 'remove', occurrence}`: remove a reference
+
+`occurrence` counts the references to this event in the list, which may
+refer to it more than once. Returns the new list, or null if there is no
+such reference.
+*/
+export function changeParticipantRefs(refList, eventHandle, change) {
+  const list = refList || []
+  if (change.action === 'add') {
+    return [...list, {_class: 'EventRef', ref: eventHandle, role: change.role}]
+  }
+  const indexes = list
+    .map((el, i) => (el?.ref === eventHandle ? i : -1))
+    .filter(i => i !== -1)
+  const index = indexes[change.occurrence]
+  if (index === undefined) {
+    return null
+  }
+  if (change.action === 'remove') {
+    return list.filter((_el, i) => i !== index)
+  }
+  return list.map((el, i) => (i === index ? {...el, ...change.data} : el))
+}
+
 // Gramps object class names, as used e.g. by the change history API
 export const endpointToObjectClass = {
   people: 'Person',
@@ -404,6 +482,24 @@ export const noteTypeStrings = {
   27: 'Analysis',
 }
 
+// First line of a note's text, shortened to 100 characters
+function noteFirstLine(note) {
+  const firstLine = note?.text?.string?.match(/[^\r\n]+/)?.[0]?.trim() || ''
+  return firstLine.length > 100 ? `${firstLine.slice(0, 100)}…` : firstLine
+}
+
+// Untranslated string of a Gramps type, given as a string or a type object
+export function typeString(type) {
+  return typeof type === 'string' ? type : type?.string || ''
+}
+
+// Untranslated note type
+function noteTypeString(note) {
+  return typeof note?.type === 'string'
+    ? note.type
+    : note?.type?.string || noteTypeStrings[note?.type?.value] || ''
+}
+
 export function objectDescription(type, obj, strings) {
   switch (type) {
     case 'person':
@@ -432,12 +528,8 @@ export function objectDescription(type, obj, strings) {
     case 'repository':
       return html`${getName(obj, type) || type}`
     case 'note':
-      return html`${translate(
-        strings,
-        typeof obj.type === 'string'
-          ? obj.type
-          : obj.type.string || noteTypeStrings[obj.type.value] || type
-      )}`
+      return html`${noteFirstLine(obj) ||
+      translate(strings, noteTypeString(obj) || type)}`
     case 'media':
       return html`${getName(obj, type) || translate(strings, 'Media Object')}`
     case 'tag':
@@ -447,20 +539,27 @@ export function objectDescription(type, obj, strings) {
   }
 }
 
-export function objectDetail(type, obj, strings) {
+// Event profile as "<symbol> <date>, <place>"; empty without date and place
+function eventSummary(symbol, eventProfile) {
+  const parts = [
+    formatDateString(eventProfile?.date),
+    eventProfile?.place_name || eventProfile?.place,
+  ].filter(Boolean)
+  return parts.length ? `${symbol} ${parts.join(', ')}` : ''
+}
+
+export function objectDetail(type, obj, strings, settings = {}) {
+  const symbols = getSymbols(settings, value => translate(strings, value))
   switch (type) {
     case 'person':
-      return `
-    ${
-      obj?.profile?.birth?.date
-        ? `∗ ${formatDateString(obj.profile.birth.date)}`
-        : ''
-    }${obj?.profile?.birth?.place && obj?.profile?.birth?.date ? ', ' : ''}${
-        obj?.profile?.birth?.place_name || obj?.profile?.birth?.place || ''
-      }
-    `
-    // case 'family':
-    //   return ''
+      return [
+        eventSummary(symbols.birthSymbol, obj?.profile?.birth),
+        eventSummary(symbols.deathSymbol, obj?.profile?.death),
+      ]
+        .filter(Boolean)
+        .join(' ')
+    case 'family':
+      return eventSummary(symbols.marriageSymbol, obj?.profile?.marriage)
     case 'event':
       return `
     ${formatDateString(obj?.profile?.date)}${
@@ -471,10 +570,10 @@ export function objectDetail(type, obj, strings) {
       return `
     ${obj?.profile?.type ? obj.profile.type : ''}
     `
-    // case 'source':
-    //   return ''
-    // case 'citation':
-    //   return ''
+    case 'source':
+      return obj?.author || obj?.profile?.author || ''
+    case 'citation':
+      return obj?.profile?.date || ''
     case 'repository':
       return `
     ${
@@ -487,8 +586,11 @@ export function objectDetail(type, obj, strings) {
     }
     `
     case 'note': {
-      const firstLine = obj?.text?.string?.match(/[^\r\n]+/)?.[0]?.trim() || ''
-      return firstLine.length > 100 ? `${firstLine.slice(0, 100)}…` : firstLine
+      // The type is the title of an empty note; General says nothing
+      const noteType = noteTypeString(obj)
+      return noteFirstLine(obj) && noteType !== 'General'
+        ? translate(strings, noteType)
+        : ''
     }
     case 'media':
       if (obj.mime?.startsWith('audio')) {
@@ -515,6 +617,13 @@ export function prettyTimeDiffTimestamp(timestamp, locale) {
   return dayjs.unix(timestamp).locale(toDayjsLocale(locale, dayjs.Ls)).fromNow()
 }
 
+// Search query matching the last word as a prefix. Queries ending in
+// anything but a letter or digit (a wildcard, phrase quote, bracket or
+// space) are sent as typed.
+export function prefixSearchQuery(query) {
+  return /[\p{L}\p{N}]$/u.test(query) ? `${query}*` : query
+}
+
 export function debounce(func, wait) {
   let timeout
   return function executedFunction(...args) {
@@ -527,6 +636,7 @@ export function debounce(func, wait) {
   }
 }
 
+// Name of an object as plain text, from its profile; empty if it has none
 export function getNameFromProfile(obj, type) {
   switch (type) {
     case 'person':
@@ -536,24 +646,63 @@ export function getNameFromProfile(obj, type) {
     case 'family':
       return familyTitleFromProfile(obj)
     case 'place':
-      return obj.name
+      return obj.name || ''
     case 'source':
-      return obj.title
+      return obj.title || ''
     case 'repository':
-      return obj.name
+      return obj.name || ''
     case 'citation':
       return citationTitleFromProfile(obj)
     case 'media':
-      return obj.desc
+      return obj.desc || ''
     default:
       return ''
   }
+}
+
+// Like Gramps desktop, a place that other places are enclosed by can't be
+// deleted, or they would point to a place that no longer exists. Places that
+// are deleted along with it, including itself, don't count.
+export async function getEnclosingPlaces(appState, handles) {
+  const results = await Promise.all(
+    handles.map(handle =>
+      appState.apiGet(`/api/places/${handle}?backlinks=true`)
+    )
+  )
+  return enclosingPlaces(
+    handles.map((handle, i) => ({
+      handle,
+      backlinks: results[i]?.data?.backlinks,
+    }))
+  )
+}
+
+// Returns the handles of the places, given with their backlinks, that
+// enclose a place outside of them
+export function enclosingPlaces(places) {
+  const deleted = new Set(places.map(place => place.handle))
+  return places
+    .filter(place =>
+      (place.backlinks?.place ?? []).some(ref => !deleted.has(ref))
+    )
+    .map(place => place.handle)
 }
 
 export function fireEvent(target, name, detail) {
   target.dispatchEvent(
     new CustomEvent(name, {bubbles: true, composed: true, detail})
   )
+}
+
+// Shows `message` under a required md text field while it is empty and
+// clears it once the field has a value. Give the field supporting-text="&nbsp;"
+// so the message line keeps its height and the layout does not shift. Focus
+// stays where the user put it, so other fields can be filled in first.
+export function reportRequiredField(field, message) {
+  // eslint-disable-next-line no-param-reassign
+  field.errorText = message
+  // eslint-disable-next-line no-param-reassign
+  field.error = !field.value
 }
 
 function uuidv4() {
@@ -696,6 +845,62 @@ export const filterMime = {
   'application/pdf': 'PDF',
 }
 
+// Geodata types that browsers often report as empty, text/xml,
+// application/json or application/zip. The backend takes the MIME type from
+// the upload's Content-Type and derives the stored file extension from it.
+const MIME_BY_EXTENSION = {
+  geojson: 'application/geo+json',
+  gpx: 'application/gpx+xml',
+  kml: 'application/vnd.google-earth.kml+xml',
+  kmz: 'application/vnd.google-earth.kmz',
+}
+
+const GEODATA_MIMES = [
+  'application/geo+json',
+  'application/gpx+xml',
+  'application/vnd.google-earth.kml+xml',
+  'application/vnd.google-earth.kmz',
+]
+
+export function isGeodataMime(mime) {
+  return GEODATA_MIMES.includes(mime)
+}
+
+// Whether the backend makes thumbnails for media of type `mime`. Media of
+// unknown type count as images.
+export function hasThumbnail(mime) {
+  return (
+    !mime ||
+    mime.startsWith('image') ||
+    mime.startsWith('video') ||
+    mime === 'application/pdf'
+  )
+}
+
+// The icon for media of type `mime`
+export function mediaIconPath(mime) {
+  if (!mime || mime.startsWith('image')) {
+    return objectIconPath.media
+  }
+  if (mime.startsWith('audio')) {
+    return mdiFileMusic
+  }
+  if (mime.startsWith('video')) {
+    return mdiFileVideo
+  }
+  if (isGeodataMime(mime)) {
+    return mdiMap
+  }
+  return mdiFile
+}
+
+export function fileWithMimeType(file) {
+  const extension = file.name.split('.').pop().toLowerCase()
+  const type = MIME_BY_EXTENSION[extension]
+  if (!type || file.type === type) return file
+  return new File([file], file.name, {type, lastModified: file.lastModified})
+}
+
 export const reportCategoryIcon = {
   0: 'description', // text
   1: 'pie_chart', // draw
@@ -708,6 +913,17 @@ export const reportCategoryIcon = {
 
 export function arrayEqual(A, B) {
   return A.length === B.length && A.every(e => B.includes(e))
+}
+
+// move the element with index i in the array to index j
+export function moveTo(array, i, j) {
+  if (i < 0 || i >= array.length || j < 0 || j >= array.length || i === j) {
+    return array
+  }
+  const result = [...array]
+  const [element] = result.splice(i, 1)
+  result.splice(j, 0, element)
+  return result
 }
 
 function _toNumber(value) {
@@ -740,6 +956,129 @@ export function normalizeRect(rect) {
 
 export function isValidRect(rect) {
   return normalizeRect(rect) !== null
+}
+
+// Object types whose media list can reference a region of an image
+export const mediaRegionObjectTypes = [
+  'person',
+  'family',
+  'event',
+  'place',
+  'source',
+  'citation',
+]
+
+// Whether two rectangles have the same coordinates, in the same order
+export function rectEqual(A, B) {
+  return (
+    Array.isArray(A) &&
+    Array.isArray(B) &&
+    A.length === B.length &&
+    A.every((e, i) => e === B[i])
+  )
+}
+
+function _rectArea([left, top, right, bottom]) {
+  return Math.max(0, right - left) * Math.max(0, bottom - top)
+}
+
+// Intersection over union of two rectangles, between 0 and 1
+export function rectOverlap(A, B) {
+  const intersection = _rectArea([
+    Math.max(A[0], B[0]),
+    Math.max(A[1], B[1]),
+    Math.min(A[2], B[2]),
+    Math.min(A[3], B[3]),
+  ])
+  const union = _rectArea(A) + _rectArea(B) - intersection
+  return union > 0 ? intersection / union : 0
+}
+
+function _clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max)
+}
+
+// Rectangle moved (handle 'move') or resized by one of its corners (handle
+// 'nw', 'ne', 'sw' or 'se') by dx and dy percent, kept inside the image and
+// at least 1 percent wide and high
+export function modifyRect(rect, handle, dx, dy) {
+  const [left, top, right, bottom] = rect
+  if (handle === 'move') {
+    const width = right - left
+    const height = bottom - top
+    const newLeft = _clamp(Math.round(left + dx), 0, 100 - width)
+    const newTop = _clamp(Math.round(top + dy), 0, 100 - height)
+    return [newLeft, newTop, newLeft + width, newTop + height]
+  }
+  const newLeft = handle.includes('w')
+    ? _clamp(Math.round(left + dx), 0, right - 1)
+    : left
+  const newRight = handle.includes('e')
+    ? _clamp(Math.round(right + dx), left + 1, 100)
+    : right
+  const newTop = handle.includes('n')
+    ? _clamp(Math.round(top + dy), 0, bottom - 1)
+    : top
+  const newBottom = handle.includes('s')
+    ? _clamp(Math.round(bottom + dy), top + 1, 100)
+    : bottom
+  return [newLeft, newTop, newRight, newBottom]
+}
+
+// Regions of an image, collected from the media references of its backlinks.
+// An object can reference several regions of the same image.
+export function getMediaRegions(media) {
+  const backlinks = media?.extended?.backlinks || {}
+  const references = media?.profile?.references || {}
+  return Object.keys(backlinks).flatMap(key =>
+    backlinks[key].flatMap((obj, index) => {
+      const refs = references[key] || []
+      const label =
+        refs.length > index
+          ? getNameFromProfile(refs[index] || {}, key) || obj.gramps_id
+          : '...'
+      return (obj?.media_list || [])
+        .filter(mobj => mobj.ref === media.handle && mobj.rect?.length > 0)
+        .map(mobj => ({
+          rect: mobj.rect,
+          type: key,
+          label,
+          grampsId: obj.gramps_id,
+          handle: obj.handle,
+        }))
+    })
+  )
+}
+
+// Media list with a reference to a region of an image appended, unless the
+// list already references that region
+export function addMediaRegion(mediaList, mediaHandle, rect) {
+  const exists = mediaList.some(
+    mobj =>
+      mobj.ref === mediaHandle &&
+      mobj.rect?.length > 0 &&
+      rectEqual(mobj.rect, rect)
+  )
+  return exists ? mediaList : [...mediaList, {ref: mediaHandle, rect}]
+}
+
+// Media list with the first reference to a region of an image moved to a new
+// rectangle
+export function replaceMediaRegion(mediaList, mediaHandle, oldRect, rect) {
+  const index = mediaList.findIndex(
+    mobj => mobj.ref === mediaHandle && rectEqual(mobj.rect, oldRect)
+  )
+  if (index === -1) {
+    return mediaList
+  }
+  return mediaList.map((mobj, i) => (i === index ? {...mobj, rect} : mobj))
+}
+
+// Media list without the references to a region of an image
+export function removeMediaRegion(mediaList, mediaHandle, rect) {
+  return mediaList.filter(
+    mobj => mobj.ref !== mediaHandle || !rectEqual(mobj.rect, rect)
+  )
 }
 
 export function clickKeyHandler(event) {
@@ -939,6 +1278,92 @@ export function menuSelectionHandler(select) {
       select(initiator)
     }
   }
+}
+
+// Result of a finished task status as an object. Uses `result_object` and
+// falls back to the JSON string in `result`.
+export function getTaskResult(status) {
+  if (status?.result_object) {
+    return status.result_object
+  }
+  try {
+    return JSON.parse(status?.result || '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+
+// Returns the error message of a failed task: the message an aborted task
+// stores in its result, else the status info
+export function taskErrorMessage(status) {
+  return status?.result_object?.error?.message || status?.info || ''
+}
+
+const RATE_LIMIT_UNITS = [
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60],
+  ['second', 1],
+]
+
+// Formats a rate limit window in seconds in the largest whole unit, as
+// "day" for a single unit and "2 days" for several.
+function formatRateLimitWindow(seconds, locale) {
+  const [unit, unitSeconds] = RATE_LIMIT_UNITS.find(
+    ([, s]) => seconds % s === 0
+  )
+  const count = seconds / unitSeconds
+  if (count === 1) {
+    return new Intl.DisplayNames(locale, {type: 'dateTimeField'}).of(unit)
+  }
+  return new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit,
+    unitDisplay: 'long',
+  }).format(count)
+}
+
+// Formats structured rate limits from the metadata endpoint, a list of
+// `{amount, window_seconds}`, as e.g. "1/day, 100/2 hours".
+export function formatRateLimit(limits, lang = 'en') {
+  const valid = (limits ?? []).filter(
+    l =>
+      Number.isInteger(l?.amount) &&
+      Number.isInteger(l?.window_seconds) &&
+      l.window_seconds > 0
+  )
+  if (!valid.length) {
+    return ''
+  }
+  let locale = (lang || 'en').replace('_', '-')
+  try {
+    Intl.getCanonicalLocales(locale)
+  } catch {
+    locale = 'en'
+  }
+  return valid
+    .map(
+      l =>
+        `${new Intl.NumberFormat(locale).format(
+          l.amount
+        )}/${formatRateLimitWindow(l.window_seconds, locale)}`
+    )
+    .join(', ')
+}
+
+// Formats a number of bytes with a decimal prefix, e.g. "1.5 MB".
+export function formatBytes(bytes) {
+  if (bytes === null) {
+    return null
+  }
+  if (bytes === 0) {
+    return '0 B'
+  }
+  const prefixes = ['', 'k', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y']
+  const base = 1000
+  const exponent = Math.floor(Math.log10(bytes) / Math.log10(base))
+
+  return `${(bytes / base ** exponent).toFixed(1)} ${prefixes[exponent]}B`
 }
 
 //

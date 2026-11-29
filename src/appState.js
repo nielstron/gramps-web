@@ -2,7 +2,6 @@ import {
   getSettings,
   getPermissions,
   getTreeConfig,
-  getTreeId,
   setTreeConfig,
   apiGet,
   apiTreeUpdates,
@@ -60,7 +59,7 @@ export function getInitialAppState(initialPath = window.location.pathname) {
   function notifyTasks() {
     fireEvent(window, 'tasks:changed', {tasks: [...activeTasks.values()]})
     // Also update the notification bell count to include running tasks.
-    // Re-use notifications:changed so GrampsjsMainMenu picks it up without
+    // Re-use notifications:changed so GrampsjsAppBar picks it up without
     // needing a separate listener.
     fireEvent(window, 'notifications:changed', {
       notifications: [...notifications],
@@ -88,9 +87,11 @@ export function getInitialAppState(initialPath = window.location.pathname) {
       status => {
         const entry = activeTasks.get(taskId)
         // If the task result has expired from Redis (TTL elapsed), Celery
-        // returns PENDING indefinitely.  Detect this via createdAt age and
-        // stop polling to avoid spinning forever.
-        if (status.state === 'PENDING' && entry?.createdAt) {
+        // returns PENDING indefinitely for tasks the backend does not track
+        // (no status field, or status "unknown").  Detect this via createdAt
+        // age and stop polling to avoid spinning forever.
+        const untracked = !status.status || status.status === 'unknown'
+        if (untracked && status.state === 'PENDING' && entry?.createdAt) {
           const age = Date.now() / 1000 - entry.createdAt
           if (age > TASK_TTL_SECONDS) {
             addNotification({
@@ -122,7 +123,7 @@ export function getInitialAppState(initialPath = window.location.pathname) {
           // Add a persistent entry to the notification log.
           if (status.state === 'SUCCESS') {
             addNotification({
-              type: 'info',
+              type: 'success',
               message: updatedEntry?.label ?? taskId,
               source: 'task',
               detail: status.result_object ?? {},
@@ -183,10 +184,10 @@ export function getInitialAppState(initialPath = window.location.pathname) {
   async function loadActiveTasks() {
     const res = await apiGet(auth, '/api/tasks/?include_state=true')
     if (!res.data) return
-    const runningStates = ['PENDING', 'STARTED', 'PROGRESS']
     for (const t of res.data) {
       if (
-        runningStates.includes(t.state) &&
+        isTaskActive(t) &&
+        isTaskInTree(t, auth.tabTreeId) &&
         !activeTasks.has(t.task_id) &&
         stripTaskPrefix(t.name) in TASK_LABELS
       ) {
@@ -200,9 +201,14 @@ export function getInitialAppState(initialPath = window.location.pathname) {
           const parsed = new Date(str).getTime() / 1000
           createdAt = Number.isFinite(parsed) ? parsed : Date.now() / 1000
         }
-        // Skip tasks older than the Redis TTL — they appear as PENDING because
-        // their result expired, not because they are genuinely still running.
-        if (createdAt && Date.now() / 1000 - createdAt > TASK_TTL_SECONDS) {
+        // Without a status field, skip tasks older than the Redis TTL — they
+        // appear as PENDING because their result expired, not because they
+        // are genuinely still running.
+        if (
+          !t.status &&
+          createdAt &&
+          Date.now() / 1000 - createdAt > TASK_TTL_SECONDS
+        ) {
           // eslint-disable-next-line no-continue
           continue
         }
@@ -280,13 +286,6 @@ export function getInitialAppState(initialPath = window.location.pathname) {
     return result
   }
 
-  function checkTreeMissing(result) {
-    if (shouldSignalTreeMissing(result, getTreeId())) {
-      fireEvent(window, 'tree:missing')
-    }
-    return result
-  }
-
   const path = parseAppPath(initialPath) ?? {
     page: 'home',
     pageId: '',
@@ -307,7 +306,6 @@ export function getInitialAppState(initialPath = window.location.pathname) {
     }
     return res
   }
-
   return {
     auth,
     subscribeTreeUpdates: options => apiTreeUpdates(auth, options),
@@ -321,9 +319,11 @@ export function getInitialAppState(initialPath = window.location.pathname) {
       canEdit: false,
       canViewPrivate: false,
       canManageUsers: false,
+      canImport: false,
       canUseChat: false,
       canUpgradeTree: false,
       canEditTree: false,
+      canManageBackups: false,
       canViewOtherTree: false,
     },
     i18n: {
@@ -331,15 +331,17 @@ export function getInitialAppState(initialPath = window.location.pathname) {
       lang: '',
     },
     path,
-    apiGet: endpoint => {
+    // `background: true` keeps the request out of the progress indicator.
+    apiGet: (endpoint, {background = false, ...options} = {}) => {
+      if (background) {
+        return apiGet(auth, endpoint, options)
+      }
       activeGetCount += 1
       notifyCounters()
-      return apiGet(auth, endpoint)
-        .finally(() => {
-          activeGetCount = Math.max(0, activeGetCount - 1)
-          notifyCounters()
-        })
-        .then(checkTreeMissing)
+      return apiGet(auth, endpoint, options).finally(() => {
+        activeGetCount = Math.max(0, activeGetCount - 1)
+        notifyCounters()
+      })
     },
     apiPost: (endpoint, payload, options = {}) => {
       const {saving: isSave = true} = options
@@ -348,9 +350,9 @@ export function getInitialAppState(initialPath = window.location.pathname) {
         activeSaveCount += 1
         notifyCounters()
       }
-      return apiPutPostDelete(auth, 'POST', endpoint, payload, options)
-        .then(result => (isSave ? completeSave(result) : result))
-        .then(checkTreeMissing)
+      return apiPutPostDelete(auth, 'POST', endpoint, payload, options).then(
+        result => (isSave ? completeSave(result) : result)
+      )
     },
     apiPut: (endpoint, payload, options = {}) => {
       const {saving: isSave = true} = options
@@ -359,9 +361,9 @@ export function getInitialAppState(initialPath = window.location.pathname) {
         activeSaveCount += 1
         notifyCounters()
       }
-      return apiPutPostDelete(auth, 'PUT', endpoint, payload, options)
-        .then(result => (isSave ? completeSave(result) : result))
-        .then(checkTreeMissing)
+      return apiPutPostDelete(auth, 'PUT', endpoint, payload, options).then(
+        result => (isSave ? completeSave(result) : result)
+      )
     },
     apiDelete: (endpoint, options = {}) => {
       const {saving: isSave = true} = options
@@ -370,9 +372,13 @@ export function getInitialAppState(initialPath = window.location.pathname) {
         activeSaveCount += 1
         notifyCounters()
       }
-      return apiPutPostDelete(auth, 'DELETE', endpoint, {}, options)
-        .then(result => (isSave ? completeSave(result) : result))
-        .then(checkTreeMissing)
+      return apiPutPostDelete(
+        auth,
+        'DELETE',
+        endpoint,
+        options.payload ?? {},
+        options
+      ).then(result => (isSave ? completeSave(result) : result))
     },
     refreshTokenIfNeeded: (force = false) => auth.getValidAccessToken(force),
     signout: () => auth.signout(),
@@ -432,12 +438,21 @@ export function getInitialAppState(initialPath = window.location.pathname) {
   }
 }
 
-// A 403 can mean many things (ordinary permission denials use the same error
-// envelope), so the status is only a trigger to check the token we already
-// hold - the absence of a `tree` claim is what actually means "no tree
-// selected", never the error message text.
-export function shouldSignalTreeMissing(result, treeId) {
-  return result?.errorDetail?.status === 403 && !treeId
+// Matched against the tab's pinned tree, not the shared token, so task state
+// stays scoped to the tree whose data this tab loaded. Tasks without a `tree`
+// field (older backends, tree-independent tasks) are shown in every tree.
+export function isTaskInTree(task, treeId) {
+  return !task?.tree || !treeId || task.tree === treeId
+}
+
+// Newer backends report a `status` field and keep it accurate (lost and
+// pre-upgrade tasks are neither queued nor running). Older backends only have
+// the Celery state.
+export function isTaskActive(task) {
+  if (task?.status) {
+    return ['queued', 'running'].includes(task.status)
+  }
+  return ['PENDING', 'STARTED', 'PROGRESS'].includes(task?.state)
 }
 
 export function appStateUpdatePermissions(appState) {
@@ -448,9 +463,11 @@ export function appStateUpdatePermissions(appState) {
     canViewPrivate: rawPermissions.includes('ViewPrivate'),
     canManageUsers: rawPermissions.includes('EditOtherUser'),
     canManageSettings: rawPermissions.includes('EditSettings'),
+    canImport: rawPermissions.includes('ImportFile'),
     canUseChat: rawPermissions.includes('UseChat'),
     canUpgradeTree: rawPermissions.includes('UpgradeSchema'),
     canEditTree: rawPermissions.includes('EditTree'),
+    canManageBackups: rawPermissions.includes('ManageBackups'),
     // Granted to server Administrators only, not Owners - used to gate
     // server-wide actions like creating a new tree.
     canViewOtherTree: rawPermissions.includes('ViewOtherTree'),

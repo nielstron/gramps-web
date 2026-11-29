@@ -1,7 +1,9 @@
-import {describe, it, expect, afterEach} from 'vitest'
+import {describe, it, expect, afterEach, vi} from 'vitest'
 import {
   appStateUpdatePermissions,
-  shouldSignalTreeMissing,
+  getInitialAppState,
+  isTaskActive,
+  isTaskInTree,
 } from '../../src/appState.js'
 
 // Minimal fake JWT with known permissions claims.
@@ -53,6 +55,16 @@ describe('appStateUpdatePermissions', () => {
     expect(result.permissions.canViewOtherTree).to.be.true
   })
 
+  it('sets canManageBackups when ManageBackups permission is present', () => {
+    localStorage.setItem(
+      'access_token',
+      makeFakeJwt({permissions: ['ManageBackups'], exp: 9999999999})
+    )
+    const result = appStateUpdatePermissions(BASE_STATE)
+    expect(result.permissions.canManageBackups).to.be.true
+    expect(result.permissions.canEditTree).to.be.false
+  })
+
   it('does not set canViewOtherTree for an owner-level token', () => {
     localStorage.setItem(
       'access_token',
@@ -74,6 +86,7 @@ describe('appStateUpdatePermissions', () => {
           'EditObject',
           'ViewPrivate',
           'EditOtherUser',
+          'ImportFile',
           'UseChat',
           'UpgradeSchema',
         ],
@@ -85,6 +98,7 @@ describe('appStateUpdatePermissions', () => {
     expect(result.permissions.canEdit).to.be.true
     expect(result.permissions.canViewPrivate).to.be.true
     expect(result.permissions.canManageUsers).to.be.true
+    expect(result.permissions.canImport).to.be.true
     expect(result.permissions.canUseChat).to.be.true
     expect(result.permissions.canUpgradeTree).to.be.true
   })
@@ -99,6 +113,7 @@ describe('appStateUpdatePermissions', () => {
     expect(result.permissions.canEdit).to.be.false
     expect(result.permissions.canViewPrivate).to.be.false
     expect(result.permissions.canManageUsers).to.be.false
+    expect(result.permissions.canImport).to.be.false
     expect(result.permissions.canUseChat).to.be.false
     expect(result.permissions.canUpgradeTree).to.be.false
   })
@@ -113,28 +128,66 @@ describe('appStateUpdatePermissions', () => {
   })
 })
 
-describe('shouldSignalTreeMissing', () => {
-  it('signals when a 403 occurs and the token has no tree', () => {
-    const result = {error: 'No tree ID in JWT', errorDetail: {status: 403}}
-    expect(shouldSignalTreeMissing(result, undefined)).to.be.true
+describe('isTaskInTree', () => {
+  it('keeps tasks of the current tree and drops those of other trees', () => {
+    expect(isTaskInTree({tree: 'tree-a'}, 'tree-a')).to.be.true
+    expect(isTaskInTree({tree: 'tree-b'}, 'tree-a')).to.be.false
   })
 
-  it('does not signal on a 403 when the token already has a tree', () => {
-    const result = {error: 'Not authorized', errorDetail: {status: 403}}
-    expect(shouldSignalTreeMissing(result, 'tree-123')).to.be.false
+  it('keeps tasks without a tree field', () => {
+    expect(isTaskInTree({task_id: 'x'}, 'tree-a')).to.be.true
   })
 
-  it('does not signal for non-403 errors even without a tree', () => {
-    const result = {error: 'Network error', errorDetail: {status: undefined}}
-    expect(shouldSignalTreeMissing(result, undefined)).to.be.false
+  it('keeps all tasks when the current tree is unknown', () => {
+    expect(isTaskInTree({tree: 'tree-b'}, undefined)).to.be.true
+  })
+})
+
+describe('isTaskActive', () => {
+  it('uses the status field when present', () => {
+    expect(isTaskActive({status: 'queued', state: 'PENDING'})).to.be.true
+    expect(isTaskActive({status: 'running', state: 'PROGRESS'})).to.be.true
+    expect(isTaskActive({status: 'lost', state: 'FAILURE'})).to.be.false
+    expect(isTaskActive({status: 'unknown', state: 'PENDING'})).to.be.false
   })
 
-  it('does not signal for a successful result', () => {
-    expect(shouldSignalTreeMissing({data: {}}, undefined)).to.be.false
+  it('falls back to the Celery state without a status field', () => {
+    expect(isTaskActive({state: 'STARTED'})).to.be.true
+    expect(isTaskActive({state: 'SUCCESS'})).to.be.false
+  })
+})
+
+describe('appState.apiGet progress counter', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
-  it('tolerates a null/undefined result', () => {
-    expect(shouldSignalTreeMissing(undefined, undefined)).to.be.false
-    expect(shouldSignalTreeMissing(null, undefined)).to.be.false
+  async function countCounterEvents(options) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 200,
+        ok: true,
+        json: () => Promise.resolve({}),
+        headers: {get: () => null},
+      })
+    )
+    const events = []
+    const listener = e => events.push(e.detail.activeGet)
+    window.addEventListener('requests:changed', listener)
+    try {
+      await getInitialAppState().apiGet('/api/metadata/', options)
+    } finally {
+      window.removeEventListener('requests:changed', listener)
+    }
+    return events
+  }
+
+  it('counts a normal request', async () => {
+    expect(await countCounterEvents()).to.deep.equal([1, 0])
+  })
+
+  it('skips the counter for a background request', async () => {
+    expect(await countCounterEvents({background: true})).to.deep.equal([])
   })
 })

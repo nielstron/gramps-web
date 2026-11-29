@@ -1,6 +1,6 @@
 import {html, css} from 'lit'
 
-import '@material/web/button/outlined-button.js'
+import '@material/web/button/filled-tonal-button.js'
 import '@material/web/iconbutton/icon-button.js'
 
 import {mdiTimelineOutline, mdiPencil, mdiMap} from '@mdi/js'
@@ -143,21 +143,27 @@ export class GrampsjsEvent extends GrampsjsObject {
             <div style="clear:left;"></div>
             <p class="button-list">
               ${this.data?.extended?.place?.gramps_id
-                ? html`<md-outlined-button
+                ? html`<md-filled-tonal-button
                     @click="${this._handleMapButtonClick}"
                   >
                     ${this._('Open in map')}
-                    <grampsjs-icon path="${mdiMap}" slot="icon"></grampsjs-icon>
-                  </md-outlined-button>`
+                    <grampsjs-icon
+                      path="${mdiMap}"
+                      color="currentColor"
+                      slot="icon"
+                    ></grampsjs-icon>
+                  </md-filled-tonal-button>`
                 : ''}
-              <md-outlined-button @click="${this._handleTimelineButtonClick}">
+              <md-filled-tonal-button
+                @click="${this._handleTimelineButtonClick}"
+              >
                 ${this._('Show on timeline')}
                 <grampsjs-icon
                   path="${mdiTimelineOutline}"
-                  color="var(--mdc-theme-primary)"
+                  color="currentColor"
                   slot="icon"
                 ></grampsjs-icon>
-              </md-outlined-button>
+              </md-filled-tonal-button>
             </p>
           `
         : ''}
@@ -219,14 +225,18 @@ export class GrampsjsEvent extends GrampsjsObject {
   }
 
   _renderTitle() {
+    return html`${this._eventTitle()}`
+  }
+
+  _eventTitle() {
     if (
       !this.data?.profile?.participants?.people?.length &&
       !this.data?.profile?.participants?.families?.length
     ) {
       // event without participants
-      return html`${this.data.profile.type}`
+      return this.data.profile.type
     }
-    return html`${this.data.profile.type}: ${this._renderPrimaryPeople()}`
+    return `${this.data.profile.type}: ${this._renderPrimaryPeople()}`
   }
 
   _handleEditDetails() {

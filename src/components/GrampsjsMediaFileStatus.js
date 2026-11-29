@@ -1,5 +1,6 @@
 import {html} from 'lit'
 import {iconSuccess, GrampsjsMediaStatus} from './GrampsjsMediaStatus.js'
+import {appUrl} from '../appUrl.js'
 
 export class GrampsjsMediaFileStatus extends GrampsjsMediaStatus {
   renderContent() {
@@ -10,21 +11,25 @@ export class GrampsjsMediaFileStatus extends GrampsjsMediaStatus {
           ? html`${this.errorMessage(this._data.data)}`
           : html`${iconSuccess}`}
         ${this._('%s media objects with missing file', nTot)}
+        ${nTot && this.appState.permissions.canImport
+          ? html`&middot;
+              <a href="${appUrl('/import')}"
+                >${this._('Import Media Files')}</a
+              >`
+          : ''}
       </span>
     `
   }
 
   // eslint-disable-next-line class-methods-use-this
   renderLoading() {
-    return html` <mwc-circular-progress
-      indeterminate
-      density="-7"
-    ></mwc-circular-progress>`
+    return html`<md-circular-progress indeterminate></md-circular-progress>`
   }
 
   // eslint-disable-next-line class-methods-use-this
   getUrl() {
-    return '/api/media/?keys=checksum,gramps_id&sort=gramps_id&filemissing=1'
+    // the path tells users which file to look for
+    return '/api/media/?keys=checksum,gramps_id,path&sort=gramps_id&filemissing=1'
   }
 }
 

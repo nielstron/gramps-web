@@ -1,5 +1,8 @@
-import {describe, it, expect, vi} from 'vitest'
+import {describe, it, expect, vi, afterEach} from 'vitest'
+import * as api from '../../src/api.js'
+import {GrampsjsOidcAccounts} from '../../src/components/GrampsjsOidcAccounts.js'
 import {GrampsjsViewSettingsUser} from '../../src/views/GrampsjsViewSettingsUser.js'
+import {SYMBOL_SET_DEFAULT, SYMBOL_SET_TEXT} from '../../src/symbols.js'
 
 const makeElement = ({
   username,
@@ -125,5 +128,95 @@ describe('user profile settings', () => {
     expect(element.error).toBe(true)
     expect(element._errorMessage).toBe('This user name is already in use')
     expect(element._fetchOwnUserDetails).not.toHaveBeenCalled()
+  })
+})
+
+describe('password form visibility', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const localAuthDisabledFor = async config => {
+    vi.spyOn(api, 'apiGetOIDCConfig').mockResolvedValue(config)
+    const element = new GrampsjsViewSettingsUser()
+    await element._fetchAuthConfig()
+    return element._localAuthDisabled
+  }
+
+  it('hides the form when OIDC disables local auth', async () => {
+    expect(
+      await localAuthDisabledFor({enabled: true, disable_local_auth: true})
+    ).toBe(true)
+  })
+
+  it('shows the form when local auth is enabled', async () => {
+    expect(
+      await localAuthDisabledFor({enabled: true, disable_local_auth: false})
+    ).toBe(false)
+  })
+
+  it('shows the form when OIDC is off', async () => {
+    expect(
+      await localAuthDisabledFor({enabled: false, disable_local_auth: true})
+    ).toBe(false)
+  })
+
+  it('shows the form when the config request fails', async () => {
+    expect(await localAuthDisabledFor({error: 'Not Found'})).toBe(false)
+  })
+})
+
+describe('identity provider hint', () => {
+  it('reports the number of linked accounts', () => {
+    const accounts = new GrampsjsOidcAccounts()
+    vi.spyOn(accounts, 'dispatchEvent')
+    accounts._accounts = [{id: 'a'}, {id: 'b'}]
+
+    accounts.updated(new Map([['_accounts', []]]))
+
+    expect(accounts.dispatchEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'oidc-accounts:changed',
+        detail: {count: 2},
+      })
+    )
+  })
+
+  it('shows the hint while an account is linked', () => {
+    const element = new GrampsjsViewSettingsUser()
+
+    element._handleOidcAccountsChanged({detail: {count: 1}})
+    expect(element._idpHint()).not.toBe('')
+
+    element._handleOidcAccountsChanged({detail: {count: 0}})
+    expect(element._idpHint()).toBe('')
+  })
+})
+
+describe('genealogical symbols setting', () => {
+  it('saves the selected symbol set', () => {
+    const element = new GrampsjsViewSettingsUser()
+    // The symbol set is an appearance setting, synced to the user's account.
+    const updateAppearanceSettings = vi.fn()
+    element.appState = {settings: {}, updateAppearanceSettings}
+
+    element._handleSymbolsSelected({target: {value: SYMBOL_SET_TEXT}})
+
+    expect(updateAppearanceSettings).toHaveBeenCalledWith({
+      symbolSet: SYMBOL_SET_TEXT,
+    })
+  })
+
+  it('falls back to the default set for an invalid value', () => {
+    const element = new GrampsjsViewSettingsUser()
+    // The symbol set is an appearance setting, synced to the user's account.
+    const updateAppearanceSettings = vi.fn()
+    element.appState = {settings: {}, updateAppearanceSettings}
+
+    element._handleSymbolsSelected({target: {value: 'nonsense'}})
+
+    expect(updateAppearanceSettings).toHaveBeenCalledWith({
+      symbolSet: SYMBOL_SET_DEFAULT,
+    })
   })
 })

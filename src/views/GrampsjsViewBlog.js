@@ -3,13 +3,15 @@ import {mdiPlus} from '@mdi/js'
 
 import '@material/web/fab/fab.js'
 import '@material/web/button/text-button.js'
+import '@material/web/button/filled-tonal-button.js'
 import {GrampsjsView} from './GrampsjsView.js'
 import '../components/GrampsjsBlogPostPreview.js'
 import '../components/GrampsjsIcon.js'
 
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 
-import {fireEvent, clickKeyHandler} from '../util.js'
+import {fireEvent} from '../util.js'
+import {appUrl} from '../appUrl.js'
 
 export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   static get styles() {
@@ -20,13 +22,9 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
           margin-left: 15px;
         }
 
-        .muted {
-          opacity: 0.4;
-        }
-
         #posts {
           display: grid;
-          gap: 1em;
+          gap: 40px 24px;
           grid-template-columns: repeat(
             auto-fill,
             minmax(min(420px, 100%), 1fr)
@@ -34,16 +32,30 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
         }
 
         .post {
-          padding: 0.8em 1em;
+          display: block;
+          padding: 16px;
+          border-radius: 8px;
           cursor: pointer;
-          outline: 2px solid var(--grampsjs-body-font-color-0);
-          transition: outline-color 0.3s ease-in;
+          outline: none;
+          transition: background-color 150ms;
         }
 
-        .post:focus,
-        .post:focus-within {
-          outline: 2px solid var(--grampsjs-body-font-color-10);
-          border-radius: 5px;
+        /* the whole post is the link: a neutral hover layer shows it */
+        .post:hover {
+          background-color: var(--grampsjs-body-font-color-5);
+        }
+
+        a.post:link,
+        a.post:visited,
+        a.post:hover {
+          color: inherit;
+          text-decoration: none;
+        }
+
+        .post:focus-visible {
+          background-color: var(--grampsjs-body-font-color-5);
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: -2px;
         }
 
         md-fab {
@@ -105,11 +117,11 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   renderFab() {
     return html`
-      <md-fab variant="secondary" @click=${this._handleClickAdd}>
+      <md-fab variant="primary" @click=${this._handleClickAdd}>
         <grampsjs-icon
           slot="icon"
           .path="${mdiPlus}"
-          color="var(--mdc-theme-on-secondary)"
+          color="currentColor"
         ></grampsjs-icon>
       </md-fab>
     `
@@ -121,18 +133,24 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   renderPosts() {
     if (this._firstLoaded && this._dataSources.length === 0) {
+      if (!this.appState.permissions.canAdd) {
+        return ''
+      }
       return html`
-        <h2>${this._('Blog')}</h2>
-        <p class="muted">
-          ${this._("To start using the blog, add a source with tag 'Blog'.")}
-        </p>
+        <md-filled-tonal-button href="${appUrl('/new_blog_post')}">
+          <grampsjs-icon
+            slot="icon"
+            .path="${mdiPlus}"
+            color="currentColor"
+          ></grampsjs-icon>
+          ${this._('New Blog Post')}
+        </md-filled-tonal-button>
       `
     }
     if (this.loading) {
       return html``
     }
     return html`
-      <h2>${this._('Blog')}</h2>
       <div id="posts">
         ${this._dataSources.map(
           (source, i) => this.renderPost(source, this._dataNotes[i]),
@@ -147,6 +165,8 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
       <grampsjs-pagination
         page="${this._page}"
         pages="${this._pages}"
+        total="${this._totalCount}"
+        pageSize="${this._pageSize}"
         @page:changed="${this._handlePageChanged}"
         .appState="${this.appState}"
       ></grampsjs-pagination>
@@ -161,28 +181,19 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   // eslint-disable-next-line no-dupe-class-members
   renderPost(source) {
     return html`
-      <div
-        class="post"
-        tabindex="0"
-        @click="${() => this._handlePreviewClick(source.gramps_id)}"
-        @keydown="${clickKeyHandler}"
-      >
+      <a class="post" href="${appUrl(`/blog/${source.gramps_id}`)}">
         <div>
           <grampsjs-blog-post-preview
             .data="${source}"
             .appState="${this.appState}"
           ></grampsjs-blog-post-preview>
         </div>
-      </div>
+      </a>
     `
   }
 
   firstUpdated() {
     this._fetchData()
-  }
-
-  _handlePreviewClick(grampsId) {
-    fireEvent(this, 'nav', {path: `blog/${grampsId}`})
   }
 
   handleUpdateStaleData() {

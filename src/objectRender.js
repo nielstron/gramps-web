@@ -1,9 +1,8 @@
 import {html} from 'lit'
+import {mdiLock, mdiLockOutline} from '@mdi/js'
 
-import {asteriskIcon, crossIcon} from './icons.js'
-import {hex6ToCss, hex12ToCss} from './color.js'
+import {tagColorToCss} from './color.js'
 import {appUrl} from './appUrl.js'
-import {formatDateString} from './date.js'
 import {
   familyTitleFromProfile,
   eventTitleFromProfile,
@@ -13,42 +12,12 @@ import {
   objectIconPath,
   eventTypeStrings,
   noteTypeStrings,
+  hasThumbnail,
+  mediaIconPath,
 } from './util.js'
 import './components/GrampsjsObjectLink.js'
 import './components/GrampsjsImg.js'
 import './components/GrampsjsIcon.js'
-
-export function renderPerson(personProfile) {
-  return html`
-    <span class="event">
-      <grampsjs-icon
-        class="inline ${personProfile.sex === 'M' ? 'male' : 'female'}"
-        path="${objectIconPath.person}"
-        color="currentColor"
-      ></grampsjs-icon>
-      <grampsjs-object-link
-        object-type="person"
-        gramps-id="${personProfile.gramps_id}"
-        >${personProfile.name_given || '…'}
-        ${personProfile.name_surname || '…'}</grampsjs-object-link
-      >
-    </span>
-    ${personProfile?.birth?.date
-      ? html` <span class="event"
-          ><i>${asteriskIcon}</i> ${formatDateString(
-            personProfile.birth.date
-          )}</span
-        >`
-      : ''}
-    ${personProfile?.death?.date
-      ? html` <span class="event"
-          ><i>${crossIcon}</i> ${formatDateString(
-            personProfile.death.date
-          )}</span
-        >`
-      : ''}
-  `
-}
 
 export function showObject(type, obj, strings) {
   switch (type) {
@@ -200,7 +169,8 @@ export function renderIcon(obj, slot = 'graphic', iconPath = null) {
   const handle = _getMediaHandle(obj)
   const rect = _getMediaRect(obj)
   const checksum = _getMediaChecksum(obj)
-  if (handle) {
+  const mime = obj.object_type === 'media' ? obj.object?.mime ?? '' : ''
+  if (handle && hasThumbnail(mime)) {
     return html`<grampsjs-img
       handle="${handle}"
       slot="${slot}"
@@ -211,24 +181,61 @@ export function renderIcon(obj, slot = 'graphic', iconPath = null) {
       .rect="${rect}"
       mime=""
       checksum="${checksum}"
-      fallbackIcon="${objectIconPath[obj.object_type]}"
+      fallbackIcon="${obj.object_type === 'media'
+        ? mediaIconPath(mime)
+        : objectIconPath[obj.object_type]}"
     ></grampsjs-img>`
   }
+  if (obj.object_type === 'media') {
+    return html`<grampsjs-icon
+      slot="${slot}"
+      path="${iconPath || mediaIconPath(mime)}"
+      color="var(--grampsjs-color-icon)"
+    ></grampsjs-icon>`
+  }
   if (obj.object_type === 'tag') {
-    const color =
-      obj.object?.color?.length > 7
-        ? hex12ToCss(obj.object.color, 0.6)
-        : hex6ToCss(obj.object.color, 0.6)
     return html`<grampsjs-icon
       slot="${slot}"
       path="${objectIconPath[obj.object_type]}"
-      color="var(--grampsjs-color-icon)"
-      style="background-color:${color};"
+      color="${tagColorToCss(obj.object?.color)}"
     ></grampsjs-icon>`
   }
   return html`<grampsjs-icon
     slot="${slot}"
     path="${iconPath || objectIconPath[obj.object_type]}"
     color="var(--grampsjs-color-icon)"
+  ></grampsjs-icon>`
+}
+
+/*
+Privacy of a row in a list of secondary objects: 'private' when the item, or
+the object it links to, is private, 'link' when only the link is, '' otherwise.
+*/
+export function rowPrivacy(item, link = null) {
+  if (item?.private) {
+    return 'private'
+  }
+  return link?.private ? 'link' : ''
+}
+
+/*
+Small icon for a row privacy, shown to users who can view private data.
+Inline, it follows the title after a space and a margin, centred on the
+capital height of the surrounding text (about 0.72em) at any font size.
+*/
+export function renderPrivacyIcon(privacy, appState, {inline = true} = {}) {
+  if (!privacy || !appState?.permissions?.canViewPrivate) {
+    return ''
+  }
+  return html`<grampsjs-icon
+    width="16"
+    height="16"
+    style="${inline
+      ? 'vertical-align: calc(0.36em - 8px); margin-left: 3px'
+      : ''}"
+    path="${privacy === 'link' ? mdiLockOutline : mdiLock}"
+    color="var(--grampsjs-body-font-color-30)"
+    role="img"
+    aria-label="${translate(appState.i18n?.strings ?? {}, 'Private')}"
   ></grampsjs-icon>`
 }

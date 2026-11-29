@@ -30,10 +30,12 @@ export const objectPickerButtonLabel = {
 // labels for the create button, for the object types that support allowNew
 const newBtnLabel = {
   place: 'Add a new place',
+  source: 'Add a new source',
 }
 
 const newDialogTitle = {
   place: 'New Place',
+  source: 'New Source',
 }
 
 class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
@@ -62,6 +64,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
       initialQuery: {type: String},
       iconPath: {type: String},
       allowNew: {type: Boolean},
+      filter: {attribute: false},
       _newObjectDialogOpen: {type: Boolean, state: true},
       _creatingObject: {type: Boolean, state: true},
     }
@@ -79,6 +82,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
     this.initialQuery = ''
     this.iconPath = mdiLinkPlus
     this.allowNew = false
+    this.filter = null
     this._newObjectDialogOpen = false
     this._creatingObject = false
   }
@@ -94,7 +98,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
           <grampsjs-icon
             slot="icon"
             path="${this.iconPath}"
-            color="var(--md-outlined-button-label-text-color, var(--mdc-theme-primary))"
+            color="currentColor"
           ></grampsjs-icon>
           ${this.label ||
           this._(objectPickerButtonLabel[this.objectType] || 'Add or link')}
@@ -108,7 +112,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
                 <grampsjs-icon
                   slot="icon"
                   path="${mdiPlus}"
-                  color="var(--md-outlined-button-label-text-color, var(--mdc-theme-primary))"
+                  color="currentColor"
                 ></grampsjs-icon>
                 ${this._(newBtnLabel[this.objectType])}
               </md-outlined-button>
@@ -121,6 +125,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
         ?multiple="${this.multiple}"
         .excludeHandles="${this._handleList()}"
         .suggestedObjects="${this.suggestedObjects}"
+        .filter="${this.filter}"
         .appState="${this.appState}"
         @select-object:selected="${this._handleSelected}"
       ></grampsjs-object-picker-dialog>
@@ -146,6 +151,15 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
                 .appState="${this.appState}"
                 dialogTitle="${this._(newDialogTitle[this.objectType])}"
               ></grampsjs-form-new-place>
+            `
+          : ''}
+        ${this.objectType === 'source'
+          ? html`
+              <grampsjs-form-new-source
+                noReset
+                .appState="${this.appState}"
+                dialogTitle="${this._(newDialogTitle[this.objectType])}"
+              ></grampsjs-form-new-source>
             `
           : ''}
       </div>
@@ -210,9 +224,14 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _handleNewBtnClick() {
-    // The place form contains object selectors itself. Load it only when it is
-    // needed so that the two custom-element modules do not form an ESM cycle.
-    await import('./GrampsjsFormNewPlace.js')
+    // The place and source forms contain object selectors themselves. Load
+    // them only when they are needed so that the custom-element modules do not
+    // form an ESM cycle.
+    if (this.objectType === 'source') {
+      await import('./GrampsjsFormNewSource.js')
+    } else {
+      await import('./GrampsjsFormNewPlace.js')
+    }
     this._newObjectDialogOpen = true
   }
 

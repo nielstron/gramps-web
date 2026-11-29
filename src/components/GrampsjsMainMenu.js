@@ -1,82 +1,168 @@
 /*
-The dropdown menu for adding objects in the top app bar
+The list of main navigation destinations shown in the navigation drawer
 */
 
 import {html, css, LitElement} from 'lit'
-import '@material/web/list/list'
-import '@material/web/list/list-item'
-import '@material/web/divider/divider'
+import '@material/web/ripple/ripple.js'
+import '@material/web/focus/md-focus-ring.js'
 
 import {
   mdiFamilyTree,
   mdiCreation,
+  mdiCreationOutline,
   mdiDna,
+  mdiDotsHorizontal,
   mdiHome,
+  mdiHomeOutline,
   mdiImage,
+  mdiImageOutline,
   mdiRss,
   mdiFormatListBulleted,
   mdiMap,
+  mdiMapOutline,
   mdiHistory,
   mdiBookmark,
+  mdiBookmarkOutline,
   mdiFormatListChecks,
   mdiDownload,
+  mdiDownloadOutline,
+  mdiFileExport,
   mdiFileExportOutline,
-  mdiBell,
-  mdiBellBadge,
+  mdiTimeline,
   mdiTimelineOutline,
 } from '@mdi/js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {appUrl} from '../appUrl.js'
-import './GrampsjsIcon.js'
 import {availableNavigationItems, navigationMode} from '../navigation.js'
 import {getTreeBookmarks} from '../api.js'
+import './GrampsjsIcon.js'
+import './GrampsjsTooltip.js'
 
-const selectedColor = 'var(--grampsjs-color-icon-selected)'
-const defaultColor = 'var(--grampsjs-color-icon-default)'
+// [outline, filled] icons; a single one where MDI has no outline variant
+const ICONS = {
+  home: [mdiHomeOutline, mdiHome],
+  blog: [mdiRss],
+  tree: [mdiFamilyTree],
+  timeline: [mdiTimelineOutline, mdiTimeline],
+  map: [mdiMapOutline, mdiMap],
+  dna: [mdiDna],
+  lists: [mdiFormatListBulleted],
+  media: [mdiImageOutline, mdiImage],
+  chat: [mdiCreationOutline, mdiCreation],
+  history: [mdiHistory],
+  bookmarks: [mdiBookmarkOutline, mdiBookmark],
+  tasks: [mdiFormatListChecks],
+  reports: [mdiFileExportOutline, mdiFileExport],
+  export: [mdiDownloadOutline, mdiDownload],
+}
 
-class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
+// Pages below a destination that select it as well, such as a task under the
+// tasks. Object pages are reached from many places, so they select none.
+const SUB_PAGES = {
+  tasks: ['task'],
+  reports: ['report'],
+}
+
+// The bell in the app bar leads to the notifications, so the drawer does not
+const APP_BAR_ITEMS = ['notifications']
+
+class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       sharedStyles,
       css`
-        md-list-item {
-          --md-list-item-label-text-color: var(--grampsjs-color-drawer-text);
-          --md-list-item-label-text-size: 1rem;
-          --md-list-item-label-text-weight: 400;
-          --md-list-item-one-line-container-height: 40px;
+        :host {
+          display: block;
         }
 
-        md-list-item[selected] {
-          --md-list-item-label-text-color: var(--grampsjs-color-icon-selected);
-          --md-list-item-label-text-weight: 500;
+        nav {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          padding: 8px 12px 12px 12px;
         }
 
-        md-divider {
-          --md-divider-thickness: 1px;
-          --md-divider-color: rgba(0, 0, 0, 0.12);
-          padding: 0 20px;
-          margin: 4px 0;
+        .group + .group,
+        .group + details {
+          margin-top: 28px;
+        }
+
+        .group {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+        }
+
+        a,
+        a:link,
+        a:visited,
+        a:hover,
+        summary {
+          position: relative;
+          display: flex;
+          align-items: center;
+          gap: 16px;
+          height: 40px;
+          padding: 0 12px;
+          border-radius: 8px;
+          color: var(--md-sys-color-on-surface);
+          text-decoration: none;
+          font-size: 14px;
+          font-weight: var(--grampsjs-font-weight-medium);
+          outline: none;
+          white-space: nowrap;
+          overflow: hidden;
+          --md-ripple-hover-color: var(--md-sys-color-on-surface);
+          --md-ripple-pressed-color: var(--md-sys-color-on-surface);
+          --md-focus-ring-shape: 8px;
         }
 
         summary {
           cursor: pointer;
-          padding: 12px 20px;
-          color: var(--grampsjs-color-drawer-text);
+          list-style: none;
         }
 
-        .unread-badge {
-          min-width: 18px;
-          height: 18px;
-          padding: 0 4px;
-          border-radius: 9px;
-          background: var(--md-sys-color-error, #b00020);
-          color: #fff;
-          font-size: 11px;
-          font-weight: 700;
-          line-height: 18px;
-          text-align: center;
-          box-sizing: border-box;
+        summary::-webkit-details-marker {
+          display: none;
+        }
+
+        details[open] summary {
+          margin-bottom: 2px;
+        }
+
+        a grampsjs-icon,
+        summary grampsjs-icon {
+          flex: 0 0 auto;
+          color: var(--md-sys-color-on-surface-variant);
+        }
+
+        a[aria-current='page'] {
+          background-color: var(--grampsjs-drawer-selected-color);
+          color: var(--grampsjs-drawer-selected-font-color);
+          font-weight: var(--grampsjs-font-weight-heading);
+        }
+
+        a[aria-current='page'] grampsjs-icon {
+          color: var(--md-sys-color-primary);
+        }
+
+        .label {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          transition: opacity 150ms linear;
+        }
+
+        /* the rail is the same menu, as wide as an item's icon and padding,
+           so the drawer can animate between the two by its width alone */
+        :host([rail]) .label {
+          opacity: 0;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .label {
+            transition: none;
+          }
         }
       `,
     ]
@@ -84,123 +170,123 @@ class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
 
   static get properties() {
     return {
-      editMode: {type: Boolean},
-      editTitle: {type: String},
-      editDialogContent: {type: String},
-      saveButton: {type: Boolean},
-      unreadCount: {type: Number},
+      rail: {type: Boolean, reflect: true},
     }
   }
 
   constructor() {
     super()
-    this.editMode = false
-    this.editTitle = ''
-    this.editDialogContent = ''
-    this.saveButton = false
-    this.unreadCount = 0
+    this.rail = false
+    // the bookmarks destination is only shown while there are bookmarks
     this._bookmarksChanged = () => this.requestUpdate()
     this._storageChanged = event => {
-      if (event.key === 'bookmarks' || event.key === null) this.requestUpdate()
+      if (
+        event.key === null ||
+        event.key === 'bookmarks' ||
+        event.key?.endsWith(':bookmarks')
+      ) {
+        this.requestUpdate()
+      }
     }
-    this._boundHandleNotifications = this._handleNotificationsChanged.bind(this)
   }
 
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('bookmark:changed', this._bookmarksChanged)
     window.addEventListener('storage', this._storageChanged)
-    const existing = this.appState?.getNotifications?.() ?? []
-    this.unreadCount = existing.filter(n => n?.read === false).length
-    window.addEventListener(
-      'notifications:changed',
-      this._boundHandleNotifications
-    )
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     window.removeEventListener('bookmark:changed', this._bookmarksChanged)
     window.removeEventListener('storage', this._storageChanged)
-    window.removeEventListener(
-      'notifications:changed',
-      this._boundHandleNotifications
+  }
+
+  _tooltip(id, text) {
+    return this.rail
+      ? html`<grampsjs-tooltip
+          for="${id}"
+          placement="right"
+          .appState="${this.appState}"
+          >${text}</grampsjs-tooltip
+        >`
+      : ''
+  }
+
+  _item({id, path, pages, label}) {
+    const selected = [...pages, ...(SUB_PAGES[id] ?? [])].includes(
+      this.appState.path.page
     )
+    const [outline, filled = outline] = ICONS[id] ?? [mdiDotsHorizontal]
+    const text = this._(label)
+    return html`
+      <a
+        id="nav-${id}"
+        href="${appUrl(path)}"
+        aria-current="${selected ? 'page' : 'false'}"
+        aria-label="${text}"
+      >
+        <md-focus-ring inward></md-focus-ring>
+        <md-ripple></md-ripple>
+        <grampsjs-icon
+          path="${selected ? filled : outline}"
+          color="currentColor"
+        ></grampsjs-icon>
+        <span class="label">${text}</span>
+      </a>
+      ${this._tooltip(`nav-${id}`, text)}
+    `
   }
 
-  _handleNotificationsChanged(e) {
-    this.unreadCount = e.detail.unreadCount
-  }
-
-  _icon(path, isSelected) {
-    return html`<grampsjs-icon
-      slot="start"
-      path="${path}"
-      color="${isSelected ? selectedColor : defaultColor}"
-    ></grampsjs-icon>`
-  }
-
-  _renderItem(item) {
-    const selected = item.pages.includes(this.appState.path.page)
-    const icons = {
-      home: mdiHome,
-      blog: mdiRss,
-      tree: mdiFamilyTree,
-      timeline: mdiTimelineOutline,
-      map: mdiMap,
-      dna: mdiDna,
-      lists: mdiFormatListBulleted,
-      media: mdiImage,
-      chat: mdiCreation,
-      history: mdiHistory,
-      bookmarks: mdiBookmark,
-      tasks: mdiFormatListChecks,
-      reports: mdiFileExportOutline,
-      export: mdiDownload,
-      notifications: mdiBell,
+  // The destinations the tree's settings put under "Advanced", collapsed
+  _renderAdvanced(items) {
+    if (items.length === 0) {
+      return ''
     }
-    const icon =
-      item.id === 'notifications' && this.unreadCount > 0
-        ? mdiBellBadge
-        : icons[item.id]
-    return html`<md-list-item
-      type="link"
-      href="${appUrl(item.path)}"
-      ?selected=${selected}
-    >
-      ${this._icon(icon, selected)} ${this._(item.label).replace('_', '')}
-      ${item.id === 'notifications' && this.unreadCount > 0
-        ? html`<span class="unread-badge" slot="end">${this.unreadCount}</span>`
-        : ''}
-    </md-list-item>`
+    const text = this._('Advanced')
+    return html`
+      <details>
+        <summary id="nav-advanced" aria-label="${text}">
+          <md-focus-ring inward></md-focus-ring>
+          <md-ripple></md-ripple>
+          <grampsjs-icon
+            path="${mdiDotsHorizontal}"
+            color="currentColor"
+          ></grampsjs-icon>
+          <span class="label">${text}</span>
+        </summary>
+        ${this._tooltip('nav-advanced', text)}
+        <div class="group">${items.map(item => this._item(item))}</div>
+      </details>
+    `
   }
 
   render() {
-    const items = availableNavigationItems(this.appState, getTreeBookmarks())
+    const items = availableNavigationItems(
+      this.appState,
+      getTreeBookmarks()
+    ).filter(item => !APP_BAR_ITEMS.includes(item.id))
     const visible = items.filter(
       item => navigationMode(this.appState, item.id) === 'visible'
     )
     const advanced = items.filter(
       item => navigationMode(this.appState, item.id) === 'advanced'
     )
-    const groups = [0, 1, 2]
+    const groups = [...new Set(visible.map(item => item.group))]
+      .sort((a, b) => a - b)
       .map(group => visible.filter(item => item.group === group))
-      .filter(group => group.length)
-    return html`<md-list
-        >${groups.map(
-          (group, index) => html`
-            ${index ? html`<md-divider inset></md-divider>` : ''}
-            ${group.map(item => this._renderItem(item))}
-          `
-        )}</md-list
-      >
-      ${advanced.length
-        ? html`<details>
-            <summary>${this._('Advanced')}</summary>
-            <md-list>${advanced.map(item => this._renderItem(item))}</md-list>
-          </details>`
-        : ''}`
+    return html`
+      <nav aria-label="${this._('Menu')}">
+        ${groups.map(
+          group =>
+            html`<div class="group">
+              ${group.map(item => this._item(item))}
+            </div>`
+        )}
+        ${this._renderAdvanced(advanced)}
+      </nav>
+    `
   }
 }
 
-window.customElements.define('grampsjs-main-menu', GrampsjsAppBar)
+window.customElements.define('grampsjs-main-menu', GrampsjsMainMenu)

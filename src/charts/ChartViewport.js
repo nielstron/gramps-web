@@ -14,7 +14,7 @@ export function viewBoxStart(focus, extentMin, extentMax, viewSize) {
 }
 
 // Space around a chart that is fitted into the view, in pixels
-const fitMargin = 20
+export const fitMargin = 20
 
 // The zoom transform and viewBox of a chart whose layouts place the root
 // person at the origin. The viewBox is as large as the container, so one
@@ -31,6 +31,12 @@ export class ChartViewport {
     this._size = undefined
     this._bounds = undefined
     this._clicked = undefined
+  }
+
+  // The top left corner of the view in viewBox coordinates, where content
+  // that does not zoom or pan with the chart is placed
+  get viewStart() {
+    return this._viewStart
   }
 
   // Remembers which node of a person was clicked, so that a person who

@@ -1,20 +1,21 @@
 /* eslint-disable lit-a11y/click-events-have-key-events */
 import {html, css, LitElement} from 'lit'
 
-import '@material/mwc-circular-progress'
+import '@material/web/progress/circular-progress.js'
 import '@material/web/button/filled-button'
-import '@material/web/button/outlined-button'
+import '@material/web/button/filled-tonal-button.js'
 
 import {mdiCheckCircle} from '@mdi/js'
 
 import './GrampsjsIcon.js'
-import './GrampsjsOidcButton.js'
+import {renderOidcButtons} from './GrampsjsOidcButton.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {
   apiGetTokens,
   apiRequestMagicLogin,
   apiResetPassword,
   apiGetOIDCConfig,
+  apiGetRegistrationEnabled,
   apiOIDCLogin,
 } from '../api.js'
 import {fireEvent} from '../util.js'
@@ -118,30 +119,28 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           --button-height: 48px;
         }
 
-        .button-container md-outlined-button,
+        .button-container md-filled-tonal-button,
         .button-container md-filled-button {
           flex: 1;
           height: var(--button-height);
         }
 
-        .button-container md-outlined-button {
-          --md-outlined-button-container-height: var(--button-height);
-          --md-outlined-button-leading-space: 8px;
-          --md-outlined-button-trailing-space: 8px;
-          --md-outlined-button-top-space: 0px;
-          --md-outlined-button-bottom-space: 0px;
+        .button-container md-filled-tonal-button {
+          --md-filled-tonal-button-container-height: var(--button-height);
+          --md-filled-tonal-button-leading-space: 8px;
+          --md-filled-tonal-button-trailing-space: 8px;
+          --md-filled-tonal-button-top-space: 0px;
+          --md-filled-tonal-button-bottom-space: 0px;
           min-height: var(--button-height);
           max-height: var(--button-height);
-        }
-
-        .button-container md-outlined-button::part(outline) {
-          height: var(--button-height);
         }
 
         .button-container md-filled-button {
           --md-filled-button-container-height: var(--button-height);
           --md-filled-button-leading-space: 8px;
           --md-filled-button-trailing-space: 8px;
+          --md-filled-button-with-leading-icon-leading-space: 8px;
+          --md-filled-button-with-leading-icon-trailing-space: 8px;
           --md-filled-button-top-space: 0px;
           --md-filled-button-bottom-space: 0px;
           min-height: var(--button-height);
@@ -174,8 +173,15 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           text-align: center;
         }
 
-        mwc-circular-progress {
-          --mdc-theme-primary: var(--mdc-theme-on-primary);
+        md-filled-button md-circular-progress {
+          --md-circular-progress-size: 22px;
+          --md-circular-progress-active-indicator-width: 18;
+          --md-circular-progress-active-indicator-color: var(
+            --md-sys-color-on-primary
+          );
+          width: 22px;
+          height: 22px;
+          margin: -2px;
         }
 
         hr {
@@ -194,6 +200,9 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       tree: {type: String},
       oidcConfig: {type: Object},
       magicLinkSent: {type: Boolean},
+      _loggingIn: {type: Boolean},
+      _oidcProvider: {type: String},
+      _registrationEnabled: {type: Boolean},
     }
   }
 
@@ -205,10 +214,42 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     this.tree = ''
     this.oidcConfig = {}
     this.magicLinkSent = false
+    this._loggingIn = false
+    this._oidcProvider = ''
+    // undefined while loading, null when the server does not say
+    this._registrationEnabled = undefined
+    this._boundHandlePageShow = this._handlePageShow.bind(this)
+  }
+
+  willUpdate(changed) {
+    if (changed.has('tree')) {
+      this._loadRegistrationEnabled()
+    }
+  }
+
+  async _loadRegistrationEnabled() {
+    const {tree} = this
+    this._registrationEnabled = undefined
+    const enabled = await apiGetRegistrationEnabled(tree)
+    if (this.tree === tree) {
+      this._registrationEnabled = enabled
+    }
+  }
+
+  // Hidden while loading, so that servers without registration never
+  // flash the button.
+  _showRegisterButton() {
+    if (window.grampsjsConfig.hideRegisterLink) {
+      return false
+    }
+    return (
+      this._registrationEnabled === true || this._registrationEnabled === null
+    )
   }
 
   async connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('pageshow', this._boundHandlePageShow)
     const config = await apiGetOIDCConfig()
     if (!config.error) {
       this.oidcConfig = config
@@ -224,6 +265,20 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           this._submitOIDCLogin(config.providers[0].id)
         )
       }
+    }
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('pageshow', this._boundHandlePageShow)
+    super.disconnectedCallback()
+  }
+
+  // a page restored from the back/forward cache must not keep showing
+  // a login in progress
+  _handlePageShow(e) {
+    if (e.persisted) {
+      this._loggingIn = false
+      this._oidcProvider = ''
     }
   }
 
@@ -279,27 +334,28 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
                   <label for="password">${this._('Password')}</label>
                 </div>
                 <div class="button-container">
-                  ${window.grampsjsConfig.hideRegisterLink
-                    ? ''
-                    : html`
-                        <md-outlined-button
-                          @click="${() => this._handleNav('register')}"
+                  ${this._showRegisterButton()
+                    ? html`
+                        <md-filled-tonal-button
+                          @click="${() =>
+                            this._handleNav(
+                              this.tree ? `register/${this.tree}` : 'register'
+                            )}"
                         >
                           ${this._('Register new account')}
-                        </md-outlined-button>
-                      `}
+                        </md-filled-tonal-button>
+                      `
+                    : ''}
                   <md-filled-button type="submit">
+                    ${this._loggingIn
+                      ? html`<md-circular-progress
+                          slot="icon"
+                          indeterminate
+                        ></md-circular-progress>`
+                      : ''}
                     ${this._('login')}
                   </md-filled-button>
                 </div>
-                <mwc-circular-progress
-                  indeterminate
-                  density="-7"
-                  closed
-                  id="login-progress"
-                  style="display:none; margin-top: 0.5em;"
-                >
-                </mwc-circular-progress>
                 <p class="forgot-password">
                   <span class="link" @click="${this._requestMagicLink}"
                     >${this._('Email me a sign-in link')}</span
@@ -332,20 +388,11 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
             ? html`<hr />`
             : ''}
           ${this.oidcConfig?.enabled && this.oidcConfig?.providers
-            ? this.oidcConfig.providers.map(
-                provider => html`
-                  <grampsjs-oidc-button
-                    .provider="${provider.id}"
-                    .providerName="${provider.name}"
-                    .onClick="${() => this._submitOIDCLogin(provider.id)}"
-                    .buttonText="${this._getOIDCButtonText(
-                      provider.id,
-                      provider.name
-                    )}"
-                    .signingInText="${this._('Signing in...')}"
-                  ></grampsjs-oidc-button>
-                `
-              )
+            ? renderOidcButtons(this.oidcConfig.providers, {
+                translate: (...args) => this._(...args),
+                loadingProvider: this._oidcProvider,
+                onClick: id => this._submitOIDCLogin(id),
+              })
             : ''}
         </form>
       </div>
@@ -354,10 +401,6 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
 
   _handleNav(path) {
     fireEvent(this, 'nav', {path})
-  }
-
-  _getOIDCButtonText(providerId, providerName) {
-    return `${this._('Continue with %s', providerName)}`
   }
 
   _credChanged(e) {
@@ -414,7 +457,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
               @click="${() => {
                 this.resetpw = false
               }}"
-              >${this._('_Back')}</span
+              >${this._('Back to login')}</span
             >
           </p>
         </form>
@@ -433,17 +476,14 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     const username = this.shadowRoot.getElementById('username')?.value
     const password = this.shadowRoot.getElementById('password')?.value
 
-    if (!username || !password) {
+    if (!username || !password || this._loggingIn) {
       return
     }
 
-    const submitProgress = this.shadowRoot.getElementById('login-progress')
-    submitProgress.style.display = 'block'
-    submitProgress.closed = false
+    this._loggingIn = true
     apiGetTokens(username, password).then(res => {
       if ('error' in res) {
-        submitProgress.style.display = 'none'
-        submitProgress.closed = true
+        this._loggingIn = false
         this._showError(res.error)
       } else {
         document.location.href = getLoginReturnUrl()
@@ -470,8 +510,10 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       this._showError('No OIDC provider specified')
       return
     }
-    const res = await apiOIDCLogin(providerId)
+    this._oidcProvider = providerId
+    const res = await apiOIDCLogin(providerId, this.tree)
     if ('error' in res) {
+      this._oidcProvider = ''
       this._showError(res.error)
     }
   }

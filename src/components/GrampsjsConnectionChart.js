@@ -1,12 +1,14 @@
 import {css, html} from 'lit'
+import {select} from 'd3-selection'
 
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {RelationshipChart} from '../charts/RelationshipChart.js'
-import {layoutRelationships} from '../charts/layout/relationshipLayout.js'
 import {FamilyGraph} from '../charts/model/FamilyGraph.js'
+import {GrampsjsChartCanvasMixin} from '../mixins/GrampsjsChartCanvasMixin.js'
 import {GrampsjsResizeContainerMixin} from '../mixins/GrampsjsResizeContainerMixin.js'
 import {getImageUrl} from '../charts/util.js'
 import {chartPalette} from '../charts/palette.js'
+import {fitMargin} from '../charts/ChartViewport.js'
 import {fireEvent} from '../util.js'
 
 const palette = {
@@ -14,19 +16,29 @@ const palette = {
   personBox: 'var(--grampsjs-connection-chart-person-box)',
 }
 
-export class GrampsjsConnectionChart extends GrampsjsResizeContainerMixin(
-  GrampsjsConnectedComponent
+// Height in pixels of a container `width` pixels wide that shows the whole
+// chart with `bounds` when fitted, between `minHeight` and `maxHeight`
+export function fittedHeight(bounds, width, {minHeight, maxHeight}) {
+  const chartWidth = bounds.xMax - bounds.xMin + 2 * fitMargin
+  const chartHeight = bounds.yMax - bounds.yMin + 2 * fitMargin
+  const scale = Math.min(1, width / chartWidth)
+  return Math.round(
+    Math.min(maxHeight, Math.max(minHeight, chartHeight * scale))
+  )
+}
+
+// The chart is part of a scrolling page: it is as high as its content and
+// does not zoom or pan, so that the page scrolls over it
+export class GrampsjsConnectionChart extends GrampsjsChartCanvasMixin(
+  GrampsjsResizeContainerMixin(GrampsjsConnectedComponent)
 ) {
   static get styles() {
     return [
       super.styles,
       css`
         div#container {
-          border: 2px solid var(--grampsjs-connection-chart-border-color);
-          border-radius: 16px;
           overflow: hidden;
           width: 100%;
-          resize: vertical;
         }
       `,
     ]
@@ -37,6 +49,7 @@ export class GrampsjsConnectionChart extends GrampsjsResizeContainerMixin(
       grampsId1: {type: String},
       grampsId2: {type: String},
       initialHeight: {type: Number},
+      minHeight: {type: Number},
     }
   }
 
@@ -45,26 +58,44 @@ export class GrampsjsConnectionChart extends GrampsjsResizeContainerMixin(
     this.grampsId1 = ''
     this.grampsId2 = ''
     this.initialHeight = 400
+    this.minHeight = 100
+    // The height of the container, fitted to the chart
+    this._height = null
     this._chart = new RelationshipChart()
-    this._layout = null
-    this._layoutRequest = 0
+    // No zoom or pan with the wheel, mouse or touch
+    select(this._chart.node).on('.zoom', null).style('touch-action', null)
+    this._otherHandle = null
   }
 
   renderContent() {
     if (this._data?.data?.length === 0 || !this.grampsId1 || !this.grampsId2) {
-      return html`<div id="container"></div>`
+      return ''
     }
+    // A card click opens the person's page, like a link
     return html`
-      <div id="container" style="height: ${this.initialHeight}px"></div>
+      <div
+        id="container"
+        style="height: ${this._containerHeight()}"
+        @pedigree:person-selected="${this._handlePersonSelected}"
+      ></div>
     `
   }
 
   renderLoading() {
     return html` <div
       id="container"
-      style="height: ${this.initialHeight}px"
+      style="height: ${this._containerHeight()}"
       class="skeleton"
     ></div>`
+  }
+
+  _handlePersonSelected(e) {
+    e.stopPropagation()
+    fireEvent(this, 'nav', {path: `person/${e.detail.grampsId}`})
+  }
+
+  _containerHeight() {
+    return this._height ?? `${this.initialHeight}px`
   }
 
   willUpdate(changed) {
@@ -74,11 +105,11 @@ export class GrampsjsConnectionChart extends GrampsjsResizeContainerMixin(
     }
     const graph = new FamilyGraph(this._data?.data ?? [])
     const root = graph.personByGrampsId(this.grampsId1)
+    this._otherHandle = graph.personByGrampsId(this.grampsId2)?.handle ?? null
     if (root) {
-      this._requestLayout(graph, root.handle)
+      this._requestRelationshipLayout(graph, root.handle)
     } else {
-      this._layoutRequest += 1
-      this._layout = null
+      this._clearRelationshipLayout()
     }
   }
 
@@ -96,33 +127,33 @@ export class GrampsjsConnectionChart extends GrampsjsResizeContainerMixin(
       this._chart.clear()
       return
     }
+    // The container is just high enough for the chart at full size, or
+    // zoomed out to fit the width
+    if (this.containerWidth > 0) {
+      const height = fittedHeight(this._layout.bounds, this.containerWidth, {
+        minHeight: this.minHeight,
+        maxHeight: Infinity,
+      })
+      this._height = `${height}px`
+      container.style.height = this._height
+    }
     this._chart.update(this._layout, {
+      ...this.chartOptions(),
+      bboxHeight: container.offsetHeight,
+    })
+    this._chart.viewport.fit()
+  }
+
+  chartOptions() {
+    return {
       getImageUrl: node => getImageUrl(node.person, 100),
       nameDisplayFormat: this.nameDisplayFormat,
       palette,
+      // Both people the chart connects stand out
+      shadowHandles: this._otherHandle ? [this._otherHandle] : [],
       fit: true,
       bboxWidth: this.containerWidth,
       bboxHeight: this.containerHeight,
-    })
-  }
-
-  // Lays out the chart in the background, ignoring a layout that is ready
-  // after a newer one was requested. If the layout fails, the chart is
-  // cleared and an error is reported.
-  async _requestLayout(graph, rootHandle) {
-    this._layoutRequest += 1
-    const request = this._layoutRequest
-    let layout = null
-    try {
-      layout = await layoutRelationships(graph, rootHandle)
-    } catch (error) {
-      if (request === this._layoutRequest) {
-        fireEvent(this, 'grampsjs:error', {message: error.message})
-      }
-    }
-    if (request === this._layoutRequest) {
-      this._layout = layout
-      this.requestUpdate()
     }
   }
 

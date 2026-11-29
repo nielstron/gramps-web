@@ -4,24 +4,20 @@ import {html, css} from 'lit'
 import {mdiClose, mdiPencil, mdiTextRecognition} from '@mdi/js'
 import {GrampsjsObject} from './GrampsjsObject.js'
 import './GrampsjsImg.js'
+import {isPlayableMime} from './GrampsjsMediaPlayer.js'
+import './GrampsjsEditableTitle.js'
 import './GrampsjsFormEditDate.js'
-import './GrampsjsFormEditTitle.js'
 import './GrampsjsFormEditMapLayer.js'
 import './GrampsjsFormSelectObject.js'
 import './GrampsjsFaceAnnotations.js'
 import './GrampsjsTextRecognition.js'
-import {
-  emptyDate,
-  fireEvent,
-  getNameFromProfile,
-  objectIconPath,
-} from '../util.js'
-import {renderIconSvg} from '../icons.js'
+import {emptyDate, fireEvent, getMediaRegions, objectIconPath} from '../util.js'
 import {iconButtonColorStyles} from '../SharedStyles.js'
 import {formatDateString} from '../date.js'
 import './GrampsjsIcon.js'
 
 import '@material/web/iconbutton/icon-button.js'
+import '@material/web/button/filled-tonal-button.js'
 
 export class GrampsjsMediaObject extends GrampsjsObject {
   static get styles() {
@@ -37,7 +33,8 @@ export class GrampsjsMediaObject extends GrampsjsObject {
           --grampsjs-icon-button-color: var(--mdc-theme-secondary);
         }
 
-        grampsjs-img {
+        grampsjs-img,
+        grampsjs-media-player {
           margin: 30px 0;
         }
 
@@ -50,23 +47,23 @@ export class GrampsjsMediaObject extends GrampsjsObject {
           margin: 0;
         }
 
+        grampsjs-face-annotations {
+          margin: 1em 0 30px;
+        }
+
+        /* the image must fill the editor's rect container exactly */
+        grampsjs-face-annotations grampsjs-img {
+          margin: 0;
+        }
+
         dl::after {
           content: '';
           display: block;
           clear: both;
         }
 
-        .controls {
-          margin-top: 1em;
-        }
-
         .hidden {
           visibility: hidden;
-        }
-
-        .controls span {
-          display: inline-block;
-          margin-left: 0.6em;
         }
 
         .ocr {
@@ -107,21 +104,13 @@ export class GrampsjsMediaObject extends GrampsjsObject {
   renderProfile() {
     return html`
       <h2>
-        ${this.data.desc || this._('Media Object')}
-        ${this.edit
-          ? html`
-              <md-icon-button
-                class="edit"
-                aria-label="${this._('Edit')}"
-                @click="${this._handleEditTitle}"
-              >
-                <grampsjs-icon
-                  path="${mdiPencil}"
-                  color="currentColor"
-                ></grampsjs-icon>
-              </md-icon-button>
-            `
-          : ''}
+        <grampsjs-editable-title
+          .value="${this.data.desc}"
+          prop="desc"
+          placeholder="${this._('Media Object')}"
+          ?editable="${this.edit}"
+          .appState="${this.appState}"
+        ></grampsjs-editable-title>
       </h2>
 
       <dl>
@@ -214,16 +203,20 @@ export class GrampsjsMediaObject extends GrampsjsObject {
 
   _renderNoImage() {
     return html`
-      <grampsjs-img
-        handle="${this.data.handle}"
-        size="400"
-        class="link"
-        border
-        mime="${this.data.mime}"
-        checksum="${this.data.checksum}"
-        @click=${this._handleClick}
-      ></grampsjs-img>
-
+      ${isPlayableMime(this.data.mime)
+        ? html`<grampsjs-media-player
+            handle="${this.data.handle}"
+            mime="${this.data.mime}"
+          ></grampsjs-media-player>`
+        : html`<grampsjs-img
+            handle="${this.data.handle}"
+            size="400"
+            class="link"
+            border
+            mime="${this.data.mime}"
+            checksum="${this.data.checksum}"
+            @click=${this._handleClick}
+          ></grampsjs-img>`}
       ${this.edit ? this._renderReplaceFile() : ''}
     `
   }
@@ -249,6 +242,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
             <grampsjs-rect
               .rect="${obj.rect}"
               label="${obj.label}"
+              type="${obj.type}"
               target="${obj.type}/${obj.grampsId}"
             >
             </grampsjs-rect>
@@ -259,15 +253,14 @@ export class GrampsjsMediaObject extends GrampsjsObject {
       ${this.dbInfo?.server?.ocr
         ? html`
             <p>
-              <mwc-button raised @click="${this._handleOcrClick}"
-                >${renderIconSvg(
-                  mdiTextRecognition,
-                  'var(--mdc-theme-on-primary)',
-                  0,
-                  'icon'
-                )}
-                ${this._('Text Recognition')}</mwc-button
-              >
+              <md-filled-tonal-button @click="${this._handleOcrClick}">
+                <grampsjs-icon
+                  slot="icon"
+                  path="${mdiTextRecognition}"
+                  color="currentColor"
+                ></grampsjs-icon>
+                ${this._('Text Recognition')}
+              </md-filled-tonal-button>
             </p>
           `
         : ''}
@@ -304,19 +297,6 @@ export class GrampsjsMediaObject extends GrampsjsObject {
     </div>`
   }
 
-  _handleEditTitle() {
-    this.dialogContent = html`
-      <grampsjs-form-edit-title
-        @object:save="${this._handleSaveTitle}"
-        @object:cancel="${this._handleCancelDialog}"
-        .appState="${this.appState}"
-        .data=${{desc: this.data?.desc || ''}}
-        prop="desc"
-      >
-      </grampsjs-form-edit-title>
-    `
-  }
-
   _handleEditDate() {
     this.dialogContent = html`
     <grampsjs-form-edit-date
@@ -329,13 +309,6 @@ export class GrampsjsMediaObject extends GrampsjsObject {
     `
   }
 
-  _handleSaveTitle(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
-    this.dialogContent = ''
-  }
-
   _handleSaveDate(e) {
     fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
     e.preventDefault()
@@ -346,6 +319,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
   _handleEditGeo() {
     this.dialogContent = html`
       <grampsjs-form-edit-map-layer
+        dialogTitle="${this._('Edit coordinates')}"
         @object:save="${this._handleSaveMap}"
         @object:cancel="${this._handleCancelDialog}"
         .appState="${this.appState}"
@@ -355,31 +329,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
   }
 
   _getRectangles() {
-    const backlinks = this.data?.extended?.backlinks || {}
-    const references = this.data?.profile?.references || {}
-    if (Object.keys(backlinks).length === 0) {
-      return []
-    }
-    return Object.keys(backlinks)
-      .map(key =>
-        backlinks[key].map((obj, index) => {
-          const refs = key in references ? references[key] : []
-          const label =
-            refs.length >= index
-              ? getNameFromProfile(refs[index] || {}, key)
-              : '...'
-          return {
-            rect: obj?.media_list?.find(mobj => mobj.ref === this.data.handle)
-              ?.rect,
-            type: key,
-            label,
-            grampsId: obj.gramps_id,
-            handle: obj.handle,
-          }
-        })
-      )
-      .flat()
-      .filter(obj => obj?.rect?.length > 0)
+    return getMediaRegions(this.data)
   }
 
   _handleSaveMap(e) {

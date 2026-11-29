@@ -2,13 +2,24 @@
 Places list view
 */
 
-import {html} from 'lit'
-import {GrampsjsViewObjectsBase} from './GrampsjsViewObjectsBase.js'
-import {prettyTimeDiffTimestamp, filterCounts} from '../util.js'
-import '../components/GrampsjsFilterProperties.js'
-import '../components/GrampsjsFilterTags.js'
-import '../components/GrampsjsFilterPrivate.js'
-import '../components/GrampsjsFilterText.js'
+import {
+  GrampsjsViewObjectsBase,
+  privacyColumn,
+  tagsColumn,
+} from './GrampsjsViewObjectsBase.js'
+import {
+  prettyTimeDiffTimestamp,
+  filterCounts,
+  getEnclosingPlaces,
+  enclosingPlaces,
+} from '../util.js'
+import {
+  associationsFilter,
+  privacyFilter,
+  tagFilter,
+  textFilter,
+  typeFilter,
+} from '../filterDefinitions.js'
 
 export class GrampsjsViewPlaces extends GrampsjsViewObjectsBase {
   constructor() {
@@ -17,6 +28,8 @@ export class GrampsjsViewPlaces extends GrampsjsViewObjectsBase {
       {name: 'Gramps ID', key: 'grampsId', sortKey: 'gramps_id'},
       {name: 'Name', key: 'title', sortKey: 'title'},
       {name: 'Place type:', key: 'type'},
+      tagsColumn,
+      privacyColumn,
       {name: 'Last changed', key: 'change', sortKey: 'change'},
     ]
     this._objectsName = 'places'
@@ -27,8 +40,28 @@ export class GrampsjsViewPlaces extends GrampsjsViewObjectsBase {
     return true
   }
 
+  get _selectAllUrl() {
+    return `/api/places/?keys=handle,backlinks&backlinks=true${this._filterQuery}`
+  }
+
+  async _deleteBlocked(handles) {
+    // all matching places come with their backlinks
+    const enclosing = this._allMatchingRows
+      ? enclosingPlaces(this._allMatchingRows)
+      : await getEnclosingPlaces(this.appState, handles)
+    if (enclosing.length === 0) {
+      return null
+    }
+    return {
+      title: this._('Cannot delete place.'),
+      message: this._(
+        'This place is currently referenced by another place. First remove the places it contains.'
+      ),
+    }
+  }
+
   get _fetchUrl() {
-    return '/api/places/?keys=gramps_id,name,place_type,change,handle'
+    return '/api/places/?keys=gramps_id,name,place_type,change,handle,private,extended&extend=tag_list'
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -41,30 +74,21 @@ export class GrampsjsViewPlaces extends GrampsjsViewObjectsBase {
     return 'new_place'
   }
 
-  renderFilters() {
-    return html`
-      <grampsjs-filter-text
-        .appState="${this.appState}"
-        label="Name"
-        rule="HasData"
-        .valueIndex=${0}
-        .numArgs=${3}
-      ></grampsjs-filter-text>
-
-      <grampsjs-filter-properties
-        hasCount
-        .appState="${this.appState}"
-        .props="${filterCounts.places}"
-        label="${this._('Associations')}"
-      ></grampsjs-filter-properties>
-
-      <grampsjs-filter-tags .appState="${this.appState}"></grampsjs-filter-tags>
-
-      <grampsjs-filter-private
-        .appState="${this.appState}"
-        rule="PlacePrivate"
-      ></grampsjs-filter-private>
-    `
+  get filterDefinitions() {
+    const _ = s => this._(s)
+    return [
+      textFilter(_, {label: 'Name', rule: 'HasData', numArgs: 3}),
+      typeFilter(_, {
+        label: 'Place type:',
+        typeName: 'place_types',
+        rule: 'HasData',
+        index: 1,
+        numArgs: 3,
+      }),
+      associationsFilter(_, filterCounts.places),
+      tagFilter(_),
+      privacyFilter(_, {rule: 'PlacePrivate'}),
+    ]
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -74,6 +98,7 @@ export class GrampsjsViewPlaces extends GrampsjsViewObjectsBase {
       title: row.name.value,
       type: row?.place_type?.string || row?.place_type || '',
       change: prettyTimeDiffTimestamp(row.change, this.appState.i18n.lang),
+      tags: row?.extended?.tags ?? [],
     }
   }
 }

@@ -4,10 +4,14 @@ import '@material/web/iconbutton/icon-button.js'
 import '@material/web/icon/icon.js'
 import '@material/web/iconbutton/filled-icon-button'
 import '@material/web/menu/menu'
-import {mdiSort, mdiSortAscending, mdiSortDescending} from '@mdi/js'
+import {
+  mdiArrowDown,
+  mdiArrowUp,
+  mdiSort,
+  mdiSortAscending,
+  mdiSortDescending,
+} from '@mdi/js'
 import {classMap} from 'lit/directives/class-map.js'
-
-import './GrampsjsTooltip.js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {sharedStyles} from '../SharedStyles.js'
@@ -25,7 +29,9 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
 
         table {
           border-collapse: collapse;
-          font-weight: 300;
+          font-weight: var(--grampsjs-font-weight-body);
+          color: var(--grampsjs-body-font-color-87);
+          font-variant-numeric: tabular-nums;
         }
 
         thead {
@@ -35,13 +41,13 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
         tbody tr {
           display: grid;
           gap: 0.75em;
-          border-top: 1px solid var(--grampsjs-body-font-color-10);
+          border-top: 1px solid var(--grampsjs-divider-color);
           grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
           padding: 10px 0;
         }
 
-        tbody tr:last-child {
-          border-bottom: 1px solid var(--grampsjs-body-font-color-10);
+        tbody tr:first-child {
+          border-top: none;
         }
 
         tbody td {
@@ -58,16 +64,39 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
           display: block;
           margin-bottom: 5px;
           font-size: 14px;
-          color: var(--grampsjs-body-font-color-50);
+          color: var(--grampsjs-text-secondary-color);
           font-weight: 400;
+        }
+
+        table.linked tbody tr {
+          transition: background-color 100ms ease-out;
         }
 
         table.linked tbody tr:hover {
           cursor: pointer;
         }
 
+        a.row-link,
+        a.row-link:visited {
+          color: inherit;
+          text-decoration: none;
+        }
+
+        /* The link covers its whole cell, not only the text, so that the
+           browser offers to open the row in a new tab anywhere in the cell */
+        a.row-link::after {
+          content: '';
+          position: absolute;
+          inset: 0;
+        }
+
         table.linked tbody tr:not(.selected):hover {
           background-color: var(--grampsjs-color-shade-240);
+        }
+
+        table.linked tbody tr:focus-visible {
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: -2px;
         }
 
         /* Wide table */
@@ -78,12 +107,59 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
 
         table.wide thead th {
           text-align: left;
-          padding: 20px 20px;
+          padding: 14px 16px;
           font-size: 14px;
-          color: var(--grampsjs-body-font-color-50);
-          font-weight: 400;
+          color: var(--grampsjs-text-secondary-color);
+          font-weight: 500;
           vertical-align: middle;
           white-space: nowrap;
+          position: sticky;
+          top: var(--grampsjs-app-bar-height, 64px);
+          z-index: 1;
+          background-color: var(--md-sys-color-background);
+          /* Collapsed borders don't move with stuck cells */
+          box-shadow: inset 0 -1px 0 var(--grampsjs-body-font-color-20);
+        }
+
+        th .sort-header {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          margin: -4px -6px;
+          padding: 4px 6px;
+          border: none;
+          border-radius: 4px;
+          background: none;
+          color: inherit;
+          font: inherit;
+          cursor: pointer;
+        }
+
+        th .sort-header:focus-visible {
+          outline: 2px solid var(--md-sys-color-primary);
+        }
+
+        th .sort-header svg {
+          width: 18px;
+          height: 18px;
+          visibility: hidden;
+          opacity: 0.5;
+        }
+
+        th .sort-header:hover svg,
+        th .sort-header:focus-visible svg {
+          visibility: visible;
+        }
+
+        th[aria-sort='ascending'],
+        th[aria-sort='descending'] {
+          color: var(--grampsjs-body-font-color-87);
+        }
+
+        th[aria-sort='ascending'] .sort-header svg,
+        th[aria-sort='descending'] .sort-header svg {
+          visibility: visible;
+          opacity: 1;
         }
 
         table.wide tbody tr {
@@ -92,13 +168,9 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
           padding: 0;
         }
 
-        table.wide thead tr {
-          border-bottom: 1px solid var(--grampsjs-body-font-color-10);
-        }
-
         table.wide tbody td {
           display: table-cell;
-          padding: 14px 20px;
+          padding: 12px 16px;
           border: none;
           font-size: 15px;
         }
@@ -118,15 +190,9 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
           content: none;
         }
 
-        th {
-          --md-icon-button-icon-size: 18px;
-          --md-icon-button-container-height: 20px;
-          --md-icon-button-container-width: 20px;
-        }
-
-        th md-icon-button {
-          margin-left: 0.5em;
-          vertical-align: middle;
+        /* Narrow (card) mode: drop empty cells of columns marked hideWhenEmpty */
+        table:not(.wide) tbody td.empty {
+          display: none;
         }
 
         .mobile-sort {
@@ -185,7 +251,7 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
           gap: 8px;
           padding: 4px 4px 4px 8px;
           font-size: 14px;
-          color: var(--grampsjs-body-font-color-70);
+          color: var(--grampsjs-text-secondary-color);
         }
 
         .narrow-select-all + table {
@@ -198,7 +264,6 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
             var(--grampsjs-color-shade-240)
           );
         }
-
         .col-select md-checkbox,
         .narrow-select-all md-checkbox {
           --md-checkbox-outline-color: var(--grampsjs-body-font-color-30);
@@ -217,6 +282,7 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
       breakPoint: {type: Number},
       loading: {type: Boolean},
       linked: {type: Boolean},
+      rowHrefs: {attribute: false},
       sortable: {type: Boolean},
       sort: {type: Number},
       descending: {type: Boolean},
@@ -238,6 +304,7 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
     this.naturalWidth = false
     this.breakPoint = 600
     this.linked = false
+    this.rowHrefs = []
     this.sortable = false
     this.sort = -1
     this.descending = false
@@ -290,11 +357,8 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
                     ></md-checkbox>
                   </th>`
                 : ''}
-              ${this.columns.map(
-                (column, columnIndex) => html`<th>
-                  ${this._colLabel(column.name)}
-                  ${this.sortable ? this._renderSortBtn(columnIndex) : ''}
-                </th>`
+              ${this.columns.map((column, columnIndex) =>
+                this._renderHeaderCell(column, columnIndex)
               )}
             </tr>
           </thead>
@@ -303,10 +367,9 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
               ({item, index}) => html`
                 <tr
                   class="${this._selectedIndices.has(index) ? 'selected' : ''}"
-                  @click="${() => this._handleRowClick(index)}"
+                  @click="${e => this._handleRowClick(e, index)}"
                   @keydown="${clickKeyHandler}"
                   tabindex="${this.linked ? '0' : '-1'}"
-                  role="${this.linked ? 'button' : 'row'}"
                 >
                   ${this.selectable
                     ? html`<td
@@ -316,13 +379,17 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
                         <md-checkbox
                           ?checked="${this._selectedIndices.has(index)}"
                           @change="${() => this._handleSelectRow(index)}"
-                          aria-label="Select row"
+                          aria-label="${this._('Select')}"
                         ></md-checkbox>
                       </td>`
                     : ''}
                   ${item.map(
                     (value, colIndex) => html`
                       <td
+                        class="${this.columns[colIndex].hideWhenEmpty &&
+                        this._isEmpty(value)
+                          ? 'empty'
+                          : ''}"
                         data-label="${this._colLabel(
                           this.columns[colIndex].name
                         )}"
@@ -337,7 +404,13 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
                                   )}</span
                                 ></span
                               >`
-                            : this._formatValue(this.columns[colIndex], value)}
+                            : this._renderCellValue(
+                                this._formatValue(
+                                  this.columns[colIndex],
+                                  value
+                                ),
+                                index
+                              )}
                         </div>
                       </td>
                     `
@@ -394,8 +467,30 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
     return this._(name).replace(/:$/, '')
   }
 
+  // A link in each cell lets the browser open the row in a new tab, e.g. with
+  // Ctrl or the middle button, or from the context menu. The row stays the
+  // tab stop for the keyboard.
+  _renderCellValue(value, index) {
+    const href = this.linked && this.rowHrefs[index]
+    if (!href) return value
+    return html`<a class="row-link" href="${href}" tabindex="-1">${value}</a>`
+  }
+
+  // eslint-disable-next-line class-methods-use-this
+  _isEmpty(value) {
+    return (
+      value === null ||
+      value === undefined ||
+      value === '' ||
+      (Array.isArray(value) && value.length === 0)
+    )
+  }
+
   // eslint-disable-next-line class-methods-use-this
   _formatValue(column, value) {
+    if (value === null || value === undefined) {
+      return ''
+    }
     let returnValue = value
     if (column.format) {
       returnValue = column.format(value)
@@ -406,30 +501,31 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
     return returnValue
   }
 
-  _renderSortBtn(columnIndex) {
-    const col = this.columns[columnIndex]
-    if (this.serverSort && !col.sortKey) return ''
+  _renderHeaderCell(column, columnIndex) {
+    const label = this._colLabel(column.name)
+    if (!this.sortable || (this.serverSort && !column.sortKey)) {
+      return html`<th>${label}</th>`
+    }
     const isCurrent = this.serverSort
       ? this._getActiveSortColumn() === columnIndex
       : this.sort === columnIndex
-    const isAscending = this.serverSort
-      ? isCurrent && !this._isSortDescending()
-      : !this.descending
-    return html`
-      <span>
-        <md-icon-button
-          @click="${() => this._toggleSort(columnIndex)}"
-          id="btn-sort-${columnIndex}"
-        >
-          <md-icon>${this._renderSortIcon(isCurrent, isAscending)}</md-icon>
-        </md-icon-button>
-        <grampsjs-tooltip
-          for="btn-sort-${columnIndex}"
-          .strings="${this.strings}"
-          >${this._('Sort')}</grampsjs-tooltip
-        >
-      </span>
-    `
+    const isDescending = this.serverSort
+      ? this._isSortDescending()
+      : this.descending
+    let ariaSort = 'none'
+    if (isCurrent) ariaSort = isDescending ? 'descending' : 'ascending'
+    return html`<th aria-sort="${ariaSort}">
+      <button
+        class="sort-header"
+        @click="${() => this._toggleSort(columnIndex)}"
+      >
+        ${label}
+        ${renderIconSvg(
+          isCurrent && isDescending ? mdiArrowDown : mdiArrowUp,
+          'currentColor'
+        )}
+      </button>
+    </th>`
   }
 
   _toggleSort(columnIndex) {
@@ -514,16 +610,24 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
     if (!this.serverSort && this.sortable && this.sort >= 0) {
       const col = this.sort
       const dir = this.descending ? -1 : 1
+      const sortValue = this.columns[col]?.sortValue ?? (value => value)
       indexed.sort((a, b) => {
-        if (a.item[col] > b.item[col]) return dir
-        if (a.item[col] < b.item[col]) return -dir
+        const valueA = sortValue(a.item[col])
+        const valueB = sortValue(b.item[col])
+        if (valueA > valueB) return dir
+        if (valueA < valueB) return -dir
         return 0
       })
     }
     return indexed
   }
 
-  _handleRowClick(originalIndex) {
+  // A click on the link of a row is left to the router, like any link, so
+  // that the browser can also open the row in a new tab
+  _handleRowClick(e, originalIndex) {
+    const path = e.composedPath()
+    const inRow = path.slice(0, path.indexOf(e.currentTarget))
+    if (inRow.some(node => node.tagName === 'A')) return
     fireEvent(this, 'table:row-click', {rowNumber: originalIndex})
   }
 

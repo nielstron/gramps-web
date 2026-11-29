@@ -1,8 +1,6 @@
 import {html, css, LitElement} from 'lit'
 import {localStorage} from '../storage.js'
-import {toIntlLocale} from '../locale.js'
-import 'maplibre-gl'
-import '@openhistoricalmap/maplibre-gl-dates'
+import * as maplibregl from 'maplibre-gl'
 import * as Diplomat from '@americana/diplomat'
 
 import '@material/web/iconbutton/icon-button.js'
@@ -21,19 +19,186 @@ const MAP_STYLE_BASE = 'base'
 const MAP_STYLE_OHM = 'ohm'
 const THEME_DARK = 'dark'
 
+// MapLibre starts a module worker, which browsers refuse unless it is served
+// with a JavaScript MIME type. Many servers send .mjs files as
+// application/octet-stream, so the worker is served as a .js file. The file
+// name stays the same across MapLibre releases, so the version parameter keeps
+// browsers from using a cached worker from an older release.
+const MAPLIBRE_WORKER_URL = `/maplibre-gl-worker.js?v=${maplibregl.getVersion()}`
+maplibregl.setWorkerUrl(MAPLIBRE_WORKER_URL)
+
 const defaultConfig = {
   mapOhmStyle: 'https://www.openhistoricalmap.org/map-styles/main/main.json',
   mapBaseStyleLight: 'https://tiles.openfreemap.org/styles/liberty',
   mapBaseStyleDark: 'https://tiles.openfreemap.org/styles/dark',
 }
 
-const {maplibregl} = window
+// OpenHistoricalMap name locales for Gramps languages whose code is not an
+// OpenHistoricalMap name suffix, most specific first. The suffixes are OSM
+// tags, with lowercase regions (name_pt-br) and fallbacks to the base
+// language. Other Gramps languages use their code as is.
+const OHM_NAME_LOCALES = {
+  de_AT: ['de-at', 'de'],
+  en_GB: ['en-gb', 'en'],
+  nb: ['nb', 'no'],
+  nn: ['nn', 'no'],
+  pt_BR: ['pt-br', 'pt'],
+  pt_PT: ['pt-pt', 'pt'],
+  zh_CN: ['zh-hans', 'zh-cn', 'zh'],
+  zh_HK: ['zh-hk', 'zh-hant', 'zh'],
+  zh_TW: ['zh-hant', 'zh-tw', 'zh'],
+}
+
+// Returns the OpenHistoricalMap name locales for a Gramps language code.
+export function getOhmNameLocales(lang) {
+  return OHM_NAME_LOCALES[lang] ?? [lang]
+}
+
+// OpenFreeMap name locales for Gramps languages whose code is not an
+// OpenFreeMap name suffix. The tiles have names in a fixed set of languages
+// without regional variants (name:pt, name:zh-Hans). Other Gramps languages
+// use their code as is.
+const BASE_NAME_LOCALES = {
+  de_AT: ['de'],
+  en_GB: ['en'],
+  nb: ['no'],
+  nn: ['no'],
+  pt_BR: ['pt'],
+  pt_PT: ['pt'],
+  zh_CN: ['zh-Hans', 'zh'],
+  zh_HK: ['zh-Hant', 'zh'],
+  zh_TW: ['zh-Hant', 'zh'],
+}
+
+// Returns the OpenFreeMap name locales for a Gramps language code.
+export function getBaseNameLocales(lang) {
+  return BASE_NAME_LOCALES[lang] ?? [lang]
+}
+
+// Whether an expression reads a name property such as name, name_en or
+// name:latin.
+function readsName(expression) {
+  if (!Array.isArray(expression) || expression[0] === 'literal') return false
+  if (expression[0] === 'get') return /^name([:_]|$)/.test(expression[1])
+  return expression.slice(1).some(readsName)
+}
+
+// Returns a copy of an OpenFreeMap style with labels in the given locales.
+// The style's own labels prefer English names, so each label reading a name
+// is reset to the local name, which Diplomat then localizes.
+export function localizeBaseStyle(style, locales) {
+  const localized = structuredClone(style)
+  localized.layers.forEach(layer => {
+    if (readsName(layer.layout?.['text-field'])) {
+      // eslint-disable-next-line no-param-reassign
+      layer.layout['text-field'] = ['get', 'name']
+    }
+    Diplomat.prepareLayer(layer)
+  })
+  Diplomat.localizeLayers(localized.layers, locales)
+  return localized
+}
+
+// Returns a copy of an OpenHistoricalMap style with labels in the given
+// locales.
+export function localizeOhmStyle(style, locales) {
+  const localized = structuredClone(style)
+  localized.layers.forEach(layer => Diplomat.prepareLayer(layer))
+  Diplomat.localizeLayers(localized.layers, locales, {
+    localizedNamePropertyFormat: 'name_$1',
+  })
+  const state = Diplomat.getGlobalStateForLocalization(locales)
+  localized.state = {...localized.state}
+  Object.entries(state).forEach(([name, value]) => {
+    localized.state[name] = {default: value}
+  })
+  return localized
+}
+
+// The global state property with the year that the historical map shows, as
+// decimal years and ISO years, which OpenHistoricalMap features carry. It is
+// false to show features of all times, as null resets it to the default.
+const OHM_DATES_STATE = 'grampsjs_dates'
+
+// Returns the global state value of the historical map for a year, which
+// is 0 or less for all times. ISO dates of features compare to the ISO years
+// as strings, which also works for dates without a month or day.
+export function getOhmDates(year) {
+  if (!(year > 0)) return false
+  const isoYear = y => String(y).padStart(4, '0')
+  return {
+    start: year,
+    end: year + 1,
+    startDate: isoYear(year),
+    endDate: isoYear(year + 1),
+  }
+}
+
+const ohmDates = ['global-state', OHM_DATES_STATE]
+
+// Whether a feature exists in the year in the global state. A feature
+// without a start or end date has existed since or lasts forever.
+const OHM_YEAR_FILTER = [
+  'any',
+  ['!', ['to-boolean', ohmDates]],
+  [
+    'all',
+    [
+      'case',
+      ['has', 'start_decdate'],
+      ['<', ['get', 'start_decdate'], ['get', 'end', ohmDates]],
+      ['has', 'start_date'],
+      ['<', ['get', 'start_date'], ['get', 'endDate', ohmDates]],
+      true,
+    ],
+    [
+      'case',
+      ['has', 'end_decdate'],
+      ['>=', ['get', 'end_decdate'], ['get', 'start', ohmDates]],
+      ['has', 'end_date'],
+      ['>=', ['get', 'end_date'], ['get', 'startDate', ohmDates]],
+      true,
+    ],
+  ],
+]
+
+// Returns a copy of an OpenHistoricalMap style that shows the features of a
+// year. The year is the default of a global state property, so later years
+// only change the global state.
+export function filterOhmStyleByYear(style, year) {
+  return {
+    ...style,
+    layers: style.layers.map(layer =>
+      'source-layer' in layer
+        ? {
+            ...layer,
+            filter: layer.filter
+              ? ['all', layer.filter, OHM_YEAR_FILTER]
+              : OHM_YEAR_FILTER,
+          }
+        : layer
+    ),
+    state: {...style.state, [OHM_DATES_STATE]: {default: getOhmDates(year)}},
+  }
+}
 
 class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       sharedStyles,
       css`
+        .mapcontainer {
+          position: relative;
+        }
+
+        /* Out of the flow, so the switcher adds no height below the map. */
+        .map-layerswitcher {
+          position: absolute;
+          left: 10px;
+          bottom: 10px;
+          z-index: 1;
+        }
+
         .maplibregl-ctrl-group {
           border-radius: 12px !important;
         }
@@ -50,6 +215,8 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
           color: var(--md-sys-color-on-surface);
           box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
           white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
         .grampsjs-place-tooltip .maplibregl-popup-tip,
         .grampsjs-route-time-tooltip .maplibregl-popup-tip {
@@ -82,9 +249,11 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
         <grampsjs-map-layer-switcher
           .appState="${this.appState}"
           .overlays="${this.overlays}"
-          .currentStyle="${this._currentStyle}"
-          @map:layerchange="${this._onStyleChange}"
+          .currentStyle="${this.mapStyle}"
+          year="${this.year}"
+          @map:layerchange="${this._handleLayerChange}"
           @map:overlay-toggle="${this._handleOverlayToggle}"
+          @map:overlay-opacity="${this._handleOverlayOpacity}"
         ></grampsjs-map-layer-switcher>
       </div>
     `
@@ -99,15 +268,16 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       year: {type: Number},
       mapid: {type: String},
       zoom: {type: Number},
-      mapStyle: {type: String},
       latMin: {type: Number},
       latMax: {type: Number},
       longMin: {type: Number},
       longMax: {type: Number},
       overlays: {type: Array},
       layerSwitcher: {type: Boolean},
+      // The map style to show: 'base' or 'ohm'. The layer switcher sets it
+      // too; the map applies it once the style JSON is fetched.
+      mapStyle: {type: String},
       _map: {type: Object},
-      _currentStyle: {type: String},
     }
   }
 
@@ -116,7 +286,6 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
     this.height = '500px'
     this.width = '100%'
     this.zoom = 13
-    this.mapStyle = MAP_STYLE_BASE
     this.mapid = 'mapid'
     this.latitude = 0
     this.longitude = 0
@@ -127,28 +296,58 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
     this.longMax = 0
     this.overlays = []
     this.layerSwitcher = false
-    this._currentStyle = MAP_STYLE_BASE
+    this.mapStyle = MAP_STYLE_BASE
     this._mediaQuery = undefined
+    // Style JSON requests by URL.
+    this._styleRequests = new Map()
+    // The style shown by MapLibre, and the key (URL and locales) of the style
+    // shown and the one being loaded. See _syncStyle.
+    this._appliedStyle = undefined
+    this._appliedKey = undefined
+    this._pendingKey = undefined
   }
 
   connectedCallback() {
     super.connectedCallback()
     this._mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
     this._mediaQuery.addEventListener('change', this._onThemeChange)
+    // A map removed on disconnect is created again on reconnect.
+    if (this.hasUpdated && !this._map) {
+      this._createMap()
+      this._syncStyle()
+    }
   }
 
   disconnectedCallback() {
     this._mediaQuery?.removeEventListener('change', this._onThemeChange)
     super.disconnectedCallback()
+    // Frees the WebGL context once the slotted layers, which are disconnected
+    // after this element, have removed themselves from the map. An element
+    // that is only moved is connected again by then and keeps its map.
+    queueMicrotask(() => {
+      if (!this.isConnected) this._removeMap()
+    })
   }
 
   firstUpdated() {
+    this._createMap()
+  }
+
+  _removeMap() {
+    if (!this._map) return
+    this._map.remove()
+    this._map = undefined
+    this._mapInitialLoadFired = false
+    this._appliedStyle = undefined
+    this._appliedKey = undefined
+    this._pendingKey = undefined
+  }
+
+  _createMap() {
     const mapel = this.shadowRoot.getElementById(this.mapid)
-    this._currentStyle = this.mapStyle
-    const styleUrl = this._getStyleUrl(this._currentStyle)
+    // The style is set by _syncStyle, from updated().
     this._map = new maplibregl.Map({
       container: mapel,
-      style: styleUrl,
       center: [this.longitude, this.latitude],
       zoom: this.zoom,
       attributionControl: true,
@@ -192,9 +391,6 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
     )
     this._map.on('load', () => {
       this._mapInitialLoadFired = true
-      if (this.year > 0 && this._map.filterByDate) {
-        this._map.filterByDate(`${this.year}`)
-      }
       if (this.latMin !== 0 || this.latMax !== 0) {
         this._map.fitBounds([
           [this.longMin, this.latMin],
@@ -205,22 +401,18 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
         .filter(el => typeof el.addToMap === 'function')
         .forEach(el => el.addToMap(this._map))
       this._prefetchAlternateStyle()
+      this._fireViewport('map:load')
     })
-    this._map.on('moveend', () => {
-      fireEvent(this, 'map:moveend', {
-        bounds: this._map.getBounds(),
-        center: this._map.getCenter(),
-        zoom: this._map.getZoom(),
-      })
-    })
-    this._map.on('sourcedata', () => {
-      if (
-        this._currentStyle === MAP_STYLE_OHM &&
-        this.year > 0 &&
-        typeof this._map.filterByDate === 'function'
-      ) {
-        this._map.filterByDate(`${this.year}`)
-      }
+    this._map.on('moveend', () => this._fireViewport('map:moveend'))
+    // The year may have changed while the style was loading.
+    this._map.on('style.load', () => this._applyYear())
+  }
+
+  _fireViewport(eventName) {
+    fireEvent(this, eventName, {
+      bounds: this._map.getBounds(),
+      center: this._map.getCenter(),
+      zoom: this._map.getZoom(),
     })
   }
 
@@ -238,7 +430,7 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       el => typeof el.addToMap === 'function' && !el._map
     )
     if (!toInit.length) return
-    if (!this._map?.isStyleLoaded()) {
+    if (!this._isStyleLoaded()) {
       // If the initial load has already fired but isStyleLoaded() is transiently
       // false (e.g. sprites still loading), defer addToMap until the map is idle.
       if (this._mapInitialLoadFired) {
@@ -284,59 +476,43 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
-    if (
-      changed.has('mapStyle') &&
-      this.mapStyle &&
-      this.mapStyle !== this._currentStyle
-    ) {
-      this._currentStyle = this.mapStyle
-      this._handleStyleChange(this.mapStyle)
+    // appState carries the theme and the language, which select the style.
+    if (changed.has('mapStyle') || changed.has('appState')) {
+      this._syncStyle()
     }
-    if (
-      changed.has('year') &&
-      this.year > 0 &&
-      this._map &&
-      this._map.isStyleLoaded &&
-      this._map.isStyleLoaded()
-    ) {
-      try {
-        this._map.filterByDate(`${this.year}`)
-      } catch (e) {
-        // Ignore errors if filterByDate fails (e.g. style does not support it)
-      }
-    }
-    if (
-      changed.has('appState') &&
-      this._currentStyle === MAP_STYLE_OHM &&
-      this._map?.isStyleLoaded()
-    ) {
-      const prevLang = changed.get('appState')?.i18n?.lang
-      if (prevLang !== this.appState.i18n?.lang) {
-        this._localizeOhm()
-      }
+    if (changed.has('year')) {
+      this._applyYear()
     }
   }
 
-  _localizeOhm() {
-    if (this._currentStyle !== MAP_STYLE_OHM) return
+  _isStyleLoaded() {
+    return Boolean(this._map?.style && this._map.isStyleLoaded())
+  }
+
+  // Shows the features of the selected year on the historical map.
+  _applyYear() {
+    if (this._appliedStyle === MAP_STYLE_OHM && this._isStyleLoaded()) {
+      this._map.setGlobalStateProperty(OHM_DATES_STATE, getOhmDates(this.year))
+    }
+  }
+
+  // The name locales of the Gramps language in the given style. Without
+  // browser locales, a place lacking a name in the Gramps language shows its
+  // local name.
+  _getLocales(style) {
     const lang = this.appState?.i18n?.lang
-    const locales = lang
-      ? [toIntlLocale(lang), ...Diplomat.getLocales().map(toIntlLocale)]
-      : Diplomat.getLocales()
-    Diplomat.localizeStyle(this._map, locales, {
-      localizedNamePropertyFormat: 'name_$1',
-    })
+    if (!lang) return Diplomat.getLocales()
+    return style === MAP_STYLE_OHM
+      ? getOhmNameLocales(lang)
+      : getBaseNameLocales(lang)
   }
 
-  _onStyleChange(e) {
-    const {style} = e.detail
-    this.mapStyle = style
-    this._currentStyle = style
-    this._handleStyleChange(style)
+  _handleLayerChange(e) {
+    this.mapStyle = e.detail.style
   }
 
   _onThemeChange = () => {
-    this._handleStyleChange(this._currentStyle)
+    this._syncStyle()
   }
 
   _handleOverlayToggle(e) {
@@ -358,18 +534,60 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       })
   }
 
-  _handleStyleChange(style) {
+  _handleOverlayOpacity(e) {
+    const {overlay, opacity} = e.detail
+    this._slottedChildren
+      .filter(el => overlay.handle && el.handle === overlay.handle)
+      .filter(el => 'opacity' in el)
+      .forEach(el => {
+        el.opacity = opacity
+      })
+  }
+
+  // Brings the map to the style selected by mapStyle, the theme and the
+  // language. The style JSON is fetched and localized before setStyle, which
+  // then applies it synchronously. A load that finishes after the selection
+  // changed is dropped.
+  async _syncStyle() {
     if (!this._map) return
-    const styleUrl = this._getStyleUrl(style)
-    const styleArg = this._prefetchedStyles?.get(styleUrl) ?? styleUrl
-    const contributors = this._slottedChildren.filter(
-      el => typeof el.getTransformStyleContribution === 'function'
-    )
-    if (style === MAP_STYLE_OHM) {
-      this._map.once('styledata', () => this._localizeOhm())
+    const style =
+      this.mapStyle === MAP_STYLE_OHM ? MAP_STYLE_OHM : MAP_STYLE_BASE
+    const url = this._getStyleUrl(style)
+    const locales = this._getLocales(style)
+    const key = `${url} ${locales.join(',')}`
+    if (key === this._appliedKey) {
+      this._pendingKey = undefined
+      return
     }
+    if (key === this._pendingKey) return
+    this._pendingKey = key
+    let json
+    try {
+      json = await this._loadStyle(url)
+    } catch (e) {
+      if (this._pendingKey === key) {
+        this._pendingKey = undefined
+        this._handleStyleLoadError(style)
+      }
+      return
+    }
+    if (this._pendingKey !== key || !this._map) return
+    this._pendingKey = undefined
+    // The cached JSON stays untouched; setStyle gets a copy.
+    json =
+      style === MAP_STYLE_OHM
+        ? filterOhmStyleByYear(localizeOhmStyle(json, locales), this.year)
+        : localizeBaseStyle(json, locales)
+    // Layers add themselves on the first load; later styles keep them.
+    const contributors = this._appliedKey
+      ? this._slottedChildren.filter(
+          el => typeof el.getTransformStyleContribution === 'function'
+        )
+      : []
+    this._appliedStyle = style
+    this._appliedKey = key
     this._map.setStyle(
-      styleArg,
+      json,
       contributors.length > 0
         ? {
             transformStyle: (prev, next) =>
@@ -386,17 +604,39 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
+  // Selects the style that is still shown, or the base map if nothing is
+  // shown yet, so the switcher is accurate and the failed style can be
+  // selected again to retry.
+  _handleStyleLoadError(style) {
+    fireEvent(this, 'grampsjs:error', {
+      message: this._('The map could not be loaded.'),
+    })
+    const fallback =
+      this._appliedStyle ??
+      (style === MAP_STYLE_OHM ? MAP_STYLE_BASE : undefined)
+    if (fallback === undefined || fallback === this.mapStyle) return
+    this.mapStyle = fallback
+    fireEvent(this, 'map:layerchange', {style: fallback})
+  }
+
   _prefetchAlternateStyle() {
     const alternateStyle =
-      this._currentStyle === MAP_STYLE_BASE ? MAP_STYLE_OHM : MAP_STYLE_BASE
-    const url = this._getStyleUrl(alternateStyle)
-    fetch(url)
-      .then(r => r.json())
-      .then(json => {
-        if (!this._prefetchedStyles) this._prefetchedStyles = new Map()
-        this._prefetchedStyles.set(url, json)
+      this._appliedStyle === MAP_STYLE_BASE ? MAP_STYLE_OHM : MAP_STYLE_BASE
+    this._loadStyle(this._getStyleUrl(alternateStyle)).catch(() => {})
+  }
+
+  // Resolves to the style JSON. A failed request is dropped from the cache so
+  // the next call retries it.
+  _loadStyle(url) {
+    if (!this._styleRequests.has(url)) {
+      const request = fetch(url).then(response => {
+        if (!response.ok) throw new Error(`${response.status} ${url}`)
+        return response.json()
       })
-      .catch(() => {})
+      request.catch(() => this._styleRequests.delete(url))
+      this._styleRequests.set(url, request)
+    }
+    return this._styleRequests.get(url)
   }
 
   _getStyleUrl(style) {

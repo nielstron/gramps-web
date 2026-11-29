@@ -8,6 +8,8 @@ import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {fireEvent, personProfileDisplayName} from '../util.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {formatDateString} from '../date.js'
+import {getSymbols} from '../symbols.js'
+import {appUrl} from '../appUrl.js'
 
 export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
   static get styles() {
@@ -66,6 +68,8 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
       name: {type: String},
       // Pre-fetched person data from parent; when set, skips the internal fetch.
       personData: {type: Object},
+      // Events of the person's families, with profile, listed with their own.
+      familyEvents: {type: Array},
     }
   }
 
@@ -74,6 +78,7 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
     this.handle = ''
     this.name = ''
     this.personData = null
+    this.familyEvents = []
   }
 
   getUrl() {
@@ -95,17 +100,23 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
     const birthPlace = person.profile?.birth?.place_name || ''
     const deathDate = formatDateString(person.profile?.death?.date)
     const deathPlace = person.profile?.death?.place_name || ''
+    const {birthSymbol, deathSymbol} = getSymbols(this.appState.settings, s =>
+      this._(s)
+    )
+    const events = this._events(person)
     return html`
       <h2>${fullName || this.name || this._('Person')}</h2>
       <div class="dates">
         ${birthDate || birthPlace
           ? html`<p>
-              ∗ ${[birthDate, birthPlace].filter(Boolean).join(' · ')}
+              ${birthSymbol}
+              ${[birthDate, birthPlace].filter(Boolean).join(' · ')}
             </p>`
           : ''}
         ${deathDate || deathPlace
           ? html`<p>
-              † ${[deathDate, deathPlace].filter(Boolean).join(' · ')}
+              ${deathSymbol}
+              ${[deathDate, deathPlace].filter(Boolean).join(' · ')}
             </p>`
           : ''}
       </div>
@@ -119,13 +130,13 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
             ></grampsjs-gallery>
           `
         : ''}
-      ${person.extended?.events?.length
+      ${events.data.length
         ? html`
             <h3>${this._('Events')}</h3>
             <grampsjs-events
               .appState="${this.appState}"
-              .data="${person.extended.events}"
-              .profile="${person.profile?.events || []}"
+              .data="${events.data}"
+              .profile="${events.profile}"
               .eventRef="${person.event_ref_list || []}"
               sorted
               hideAge
@@ -134,11 +145,26 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
           `
         : ''}
       <div class="right">
-        <md-text-button @click="${this._handleDetailClick}"
+        <md-text-button href="${appUrl(`/person/${person.gramps_id}`)}"
           >${this._('Show Details')}</md-text-button
         >
       </div>
     `
+  }
+
+  // The person's own events followed by the family events, with index-aligned
+  // profiles; family events are labelled as on the person page.
+  _events(person) {
+    const own = person.extended?.events || []
+    const ownProfiles = person.profile?.events || []
+    const family = this.familyEvents || []
+    return {
+      data: [...own, ...family],
+      profile: [
+        ...own.map((_, i) => ownProfiles[i]),
+        ...family.map(event => ({...event.profile, context: this._('Family')})),
+      ],
+    }
   }
 
   renderLoading() {
@@ -149,11 +175,6 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
       <span class="skeleton skeleton-text" style="width:60%">&nbsp;</span>
       <span class="skeleton skeleton-text" style="width:80%">&nbsp;</span>
     `
-  }
-
-  _handleDetailClick() {
-    const id = (this.personData || this._data?.data)?.gramps_id
-    if (id) fireEvent(this, 'nav', {path: `person/${id}`})
   }
 
   _handlePlaceHover(e) {

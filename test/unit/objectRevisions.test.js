@@ -55,13 +55,16 @@ describe('other internal links', () => {
     dashboard.appState = {
       dbInfo: {object_counts: {people: 1, families: 0}},
       i18n: {lang: 'en', strings: {}},
-      permissions: {canEdit: true},
+      permissions: {canAdd: true, canEdit: true},
     }
 
-    const template = dashboard._renderGetStarted()
-    const buttons = template.values.find(value => value?.strings)?.values
+    // The button sits inside the onboarding card's nested templates.
+    const values = template =>
+      template?.values ? template.values.flatMap(values) : [template]
 
-    expect(buttons).toContain('/stammbaum/new_family')
+    expect(values(dashboard._renderGetStarted())).toContain(
+      '/stammbaum/new_family'
+    )
   })
 
   it('rewrites rich-text object links for opening in a new tab', () => {

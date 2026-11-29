@@ -100,13 +100,18 @@ describe('person life-event routes on the map', () => {
       {handle: 'p1', profile: {lat: '1', long: '2'}},
       {handle: 'p2', profile: {lat: '3', long: '4'}},
     ]
-    view._selectedPersonData = {
-      extended: {
-        events: [
-          {date: {sortval: 1}, place: 'p1'},
-          {date: {sortval: 2}, place: 'p2'},
-        ],
+    view._selection = {
+      type: 'person',
+      person: {handle: 'p'},
+      data: {
+        extended: {
+          events: [
+            {date: {sortval: 1}, place: 'p1'},
+            {date: {sortval: 2}, place: 'p2'},
+          ],
+        },
       },
+      placeHandles: [],
     }
 
     expect(view._getOverlaysForLayerSwitcher()).to.deep.include({
@@ -310,7 +315,12 @@ describe('person life-event routes on the map', () => {
     const view = new GrampsjsViewMap()
     view._year = 1850
     view._yearSpan = 10
-    view._selectedPerson = {handle: 'person'}
+    view._selection = {
+      type: 'person',
+      person: {handle: 'person'},
+      data: null,
+      placeHandles: [],
+    }
     view._personPlaceHandles = ['p1850', 'p1920']
     view._dataPlaces = [
       {handle: 'p1850', profile: {name: 'Inside', lat: '1', long: '2'}},

@@ -45,6 +45,9 @@ export default {
           swSrc: 'src/sw.js',
           swDest: path.join(outputDir, 'sw.js'),
           globDirectory: outputDir,
+          // the main bundle is larger than Workbox's default limit of 2 MiB,
+          // which would leave it out of the precache
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{html,js,css,webmanifest}'],
           globIgnores: [
             'polyfills/*.js',
@@ -79,6 +82,12 @@ export default {
           dest: 'dist/webawesome-styles',
         },
         {src: './maplibre-gl.css', dest: 'dist/'},
+        // served as .js, see MAPLIBRE_WORKER_URL in GrampsjsMap.js
+        {
+          src: 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs',
+          dest: 'dist/',
+          rename: 'maplibre-gl-worker.js',
+        },
         {src: './global.css', dest: 'dist/'},
         {src: './tippy.css', dest: 'dist/'},
         {src: './src/config.js', dest: 'dist/'},

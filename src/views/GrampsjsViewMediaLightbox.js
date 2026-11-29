@@ -1,12 +1,13 @@
 import {html, css} from 'lit'
 import {
-  mdiAccount,
   mdiAccountEdit,
   mdiCheck,
-  mdiAccountOff,
   mdiDownload,
+  mdiFilePdfBox,
   mdiMagnifyMinus,
   mdiMagnifyPlus,
+  mdiSelect,
+  mdiSelectOff,
 } from '@mdi/js'
 
 import '@material/web/iconbutton/icon-button.js'
@@ -20,9 +21,11 @@ import '../components/GrampsjsRect.js'
 import '../components/GrampsjsFaceAnnotations.js'
 import '../components/GrampsjsTooltip.js'
 import '../components/GrampsjsIcon.js'
+import {isPlayableMime} from '../components/GrampsjsMediaPlayer.js'
 import {getMediaUrl} from '../api.js'
-import {fireEvent, getNameFromProfile} from '../util.js'
+import {getMediaRegions} from '../util.js'
 import {formatDateString} from '../date.js'
+import {appUrl} from '../appUrl.js'
 
 // Make sure to synchronize this with the CSS variable --grampsjs-lightbox-toolbar-height in GrampsjsLightbox.js
 const LIGHTBOX_TOOLBAR_HEIGHT = 70
@@ -38,7 +41,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
 
         .date {
           font-size: 0.85em;
-          font-weight: 300;
+          font-weight: var(--grampsjs-font-weight-body);
           font-family: var(--grampsjs-body-font-family);
           color: var(--grampsjs-body-font-color);
           padding-left: 0.8em;
@@ -60,6 +63,28 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
           cursor: grabbing;
         }
 
+        .pdf-preview {
+          position: relative;
+          display: block;
+        }
+
+        .pdf-badge {
+          position: absolute;
+          top: 8px;
+          left: 8px;
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 4px 8px;
+          border-radius: var(--md-sys-shape-corner-small, 8px);
+          background: var(--md-sys-color-secondary-container);
+          color: var(--md-sys-color-on-secondary-container);
+          font-size: var(--md-sys-typescale-label-medium-size, 12px);
+          line-height: var(--md-sys-typescale-label-medium-line-height, 16px);
+          font-weight: var(--md-sys-typescale-label-medium-weight, 500);
+          letter-spacing: 0.5px;
+        }
+
         object > p {
           margin-left: 2em;
           margin-right: 2em;
@@ -72,7 +97,6 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   static get properties() {
     return {
       handle: {type: String},
-      index: {type: Number},
       _data: {type: Object},
       hideLeftArrow: {type: Boolean},
       hideRightArrow: {type: Boolean},
@@ -85,7 +109,6 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
 
   constructor() {
     super()
-    this.index = -1
     this._data = {}
     this.hideLeftArrow = false
     this.hideRightArrow = false
@@ -97,6 +120,12 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     this._panY = 0
     this._pinchStartDist = null
     this._pinchStartZoom = 1
+    this._pinchStartPanX = 0
+    this._pinchStartPanY = 0
+    this._pinchStartX = 0
+    this._pinchStartY = 0
+    this._pinchStartOffsetX = 0
+    this._pinchStartOffsetY = 0
     this._touchPanStartX = 0
     this._touchPanStartY = 0
     this._touchPanStartPanX = 0
@@ -112,7 +141,6 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     return html`
       <grampsjs-lightbox
         id="gallery-lightbox"
-        .disableTouch=${this.editRect}
         @lightbox:closed=${() => {
           this._showOriginal = false
           this.editRect = false
@@ -136,12 +164,13 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
             aria-label="${this._(
               this.appState.permissions?.canEdit
                 ? 'Annotate people'
-                : 'Toggle person outlines'
+                : 'Toggle region outlines'
             )}"
             aria-pressed="${this.appState.permissions?.canEdit
               ? this.editRect
               : !this.rectHidden}"
-            ?disabled="${!this._data.mime?.startsWith('image/')}"
+            ?disabled="${!this._data.mime?.startsWith('image/') ||
+            (!this.appState.permissions?.canEdit && this._zoom > 1)}"
             @click="${this._handleToggleRectButtonClick}"
           >
             <grampsjs-icon
@@ -150,8 +179,8 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
                   ? mdiCheck
                   : mdiAccountEdit
                 : this.rectHidden
-                ? mdiAccount
-                : mdiAccountOff}"
+                ? mdiSelect
+                : mdiSelectOff}"
               color="var(--mdc-theme-primary)"
             ></grampsjs-icon>
           </md-icon-button>
@@ -159,7 +188,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
             >${this._(
               this.appState.permissions?.canEdit
                 ? 'Annotate people'
-                : 'Toggle person outlines'
+                : 'Toggle region outlines'
             )}</grampsjs-tooltip
           >
           <md-icon-button
@@ -191,7 +220,10 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
               color="var(--mdc-theme-primary)"
             ></grampsjs-icon>
           </md-icon-button>
-          <md-filled-button @click="${this._handleButtonClick}">
+          <md-filled-button
+            href="${appUrl(`/media/${this._data?.gramps_id}`)}"
+            @click="${this._handleButtonClick}"
+          >
             ${this._('Details')}
           </md-filled-button>
         </span>
@@ -221,13 +253,33 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     return this._innerContainerContentFile()
   }
 
+  // Browsers without a PDF viewer, such as Chrome on Android, show the
+  // thumbnail of the first page, which opens the file in the system viewer.
   _innerContainerContentPdf() {
+    if (navigator.pdfViewerEnabled === false) {
+      return html`<a
+        class="pdf-preview"
+        href="${getMediaUrl(this._data.handle)}"
+        target="_blank"
+        rel="noopener"
+      >
+        ${this._renderImage()}
+        <span class="pdf-badge">
+          <grampsjs-icon
+            path="${mdiFilePdfBox}"
+            height="18"
+            width="18"
+            color="var(--md-sys-color-on-secondary-container)"
+          ></grampsjs-icon>
+          PDF
+        </span>
+      </a>`
+    }
     return html` <object
       data="${getMediaUrl(this._data.handle)}"
       type="application/pdf"
       title="PDF"
       style="width: 80vw; height: 90vh;"
-      @error=${this._pdfErrorHandler}
     >
       <p>
         ${this._(
@@ -237,21 +289,29 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     </object>`
   }
 
-  _pdfErrorHandler() {
-    fireEvent(this, 'grampsjs:error', {message: 'Failed loading PDF file'})
-  }
-
   _innerContainerContentFile() {
+    const {handle, mime} = this._data
+    if (isPlayableMime(mime)) {
+      return html`<grampsjs-media-player
+        handle="${handle}"
+        mime="${mime}"
+      ></grampsjs-media-player>`
+    }
     return this._renderImage()
   }
 
   _innerContainerContentImage() {
     if (this.editRect && this.appState.permissions?.canEdit) {
+      // Touches draw and move regions, they must not swipe the lightbox
+      const stop = e => e.stopPropagation()
       return html`<grampsjs-face-annotations
         style="--grampsjs-lightbox-toolbar-height: 160px;"
         .data=${this._data}
         .appState=${this.appState}
-        @keydown=${e => e.stopPropagation()}
+        @keydown=${stop}
+        @touchstart=${stop}
+        @touchmove=${stop}
+        @touchend=${stop}
         @annotations:changed=${() => this._updateData(false)}
       >
         ${this._renderImage()}
@@ -270,10 +330,8 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
         @pointerup="${this._handlePointerUp}"
       >
         <grampsjs-rect-container
-          ?edit="${this.editRect}"
           .appState="${this.appState}"
           style="${zoomed ? 'pointer-events: none;' : ''}"
-          @rect:save="${this._handleSaveRect}"
         >
           ${this._renderImage()}
           ${(this.rectHidden || zoomed ? [] : this._getRectangles()).map(
@@ -282,6 +340,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
                 .rect="${obj.rect}"
                 .hidden="${this.rectHidden || zoomed}"
                 label="${obj.label}"
+                type="${obj.type}"
                 target="${obj.type}/${obj.grampsId}"
               >
               </grampsjs-rect>
@@ -308,8 +367,14 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     `
   }
 
+  // An image shows a small preview, shared with the other views, until its
+  // original has loaded. Other files only have their thumbnail.
   _imageSize() {
-    return 400
+    if (this._data.mime?.startsWith('image/')) return 400
+    const w = window.innerWidth
+    if (w <= 600) return 800
+    if (w <= 1200) return 1200
+    return 2000
   }
 
   // --- zoom ---
@@ -326,25 +391,42 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     }
   }
 
-  _setZoom(newZoom, anchor = {x: 0, y: 0}, initial) {
-    const previous = initial || {
-      zoom: this._zoom,
-      panX: this._panX,
-      panY: this._panY,
-      anchor,
-    }
-    this._zoom = Math.max(1, Math.min(10, newZoom))
-    // Keep the same image point under the anchor as the scale changes.
-    const ratio = this._zoom / previous.zoom
-    this._panX = anchor.x + (previous.panX - previous.anchor.x) * ratio
-    this._panY = anchor.y + (previous.panY - previous.anchor.y) * ratio
-    if (this._zoom === 1) {
+  // Zooms around the point at (offsetX, offsetY) from the center of the
+  // displayed image, which stays in place on screen.
+  _setZoom(newZoom, offsetX, offsetY) {
+    const zoom = this._clampZoom(newZoom)
+    const factor = 1 - zoom / this._zoom
+    this._setZoomPan(
+      zoom,
+      this._panX + offsetX * factor,
+      this._panY + offsetY * factor
+    )
+  }
+
+  _setZoomPan(zoom, panX, panY) {
+    this._zoom = zoom
+    if (zoom === 1) {
       this._panX = 0
       this._panY = 0
     } else {
+      this._panX = panX
+      this._panY = panY
       this._clampPan()
     }
     this._applyTransform()
+  }
+
+  _clampZoom(zoom) {
+    return Math.max(1, Math.min(10, zoom))
+  }
+
+  // Offset of a screen point from the center of the displayed image
+  _offsetFromImageCenter(wrapper, clientX, clientY) {
+    const rect = wrapper.getBoundingClientRect()
+    return [
+      clientX - (rect.left + rect.width / 2),
+      clientY - (rect.top + rect.height / 2),
+    ]
   }
 
   _clampPan() {
@@ -355,29 +437,20 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     this._panY = Math.max(-maxPanY, Math.min(maxPanY, this._panY))
   }
 
-  _getZoomAnchor(clientX, clientY) {
-    const bounds = this.shadowRoot
-      .querySelector('.zoom-wrapper')
-      .getBoundingClientRect()
-    // The transformed bounds include panning; recover the unpanned center.
-    return {
-      x: clientX - (bounds.left + bounds.width / 2 - this._panX),
-      y: clientY - (bounds.top + bounds.height / 2 - this._panY),
-    }
-  }
-
   _resetZoom() {
     this._zoom = 1
     this._panX = 0
     this._panY = 0
   }
 
+  // The buttons zoom around the center of the view, which is offset from the
+  // image center by the negative pan.
   _handleZoomIn() {
-    this._setZoom(this._zoom * 1.5)
+    this._setZoom(this._zoom * 1.5, -this._panX, -this._panY)
   }
 
   _handleZoomOut() {
-    this._setZoom(this._zoom / 1.5)
+    this._setZoom(this._zoom / 1.5, -this._panX, -this._panY)
   }
 
   _handleWheel(e) {
@@ -386,7 +459,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     const factor = e.deltaY > 0 ? 0.9 : 1.1
     this._setZoom(
       this._zoom * factor,
-      this._getZoomAnchor(e.clientX, e.clientY)
+      ...this._offsetFromImageCenter(e.currentTarget, e.clientX, e.clientY)
     )
   }
 
@@ -422,37 +495,53 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
       e.stopPropagation()
       this._pinchStartDist = this._getPinchDist(e)
       this._pinchStartZoom = this._zoom
-      this._pinchStart = {
-        zoom: this._zoom,
-        panX: this._panX,
-        panY: this._panY,
-        anchor: this._getZoomAnchor(
-          (e.touches[0].clientX + e.touches[1].clientX) / 2,
-          (e.touches[0].clientY + e.touches[1].clientY) / 2
-        ),
-      }
+      this._pinchStartPanX = this._panX
+      this._pinchStartPanY = this._panY
+      const [x, y] = this._getPinchCenter(e)
+      const [offsetX, offsetY] = this._offsetFromImageCenter(
+        e.currentTarget,
+        x,
+        y
+      )
+      this._pinchStartX = x
+      this._pinchStartY = y
+      this._pinchStartOffsetX = offsetX
+      this._pinchStartOffsetY = offsetY
     } else if (e.touches.length === 1 && this._zoom > 1) {
       e.stopPropagation()
-      this._touchPanStartX = e.touches[0].clientX
-      this._touchPanStartY = e.touches[0].clientY
-      this._touchPanStartPanX = this._panX
-      this._touchPanStartPanY = this._panY
+      this._startTouchPan(e.touches[0])
     }
   }
 
+  _startTouchPan(touch) {
+    this._touchPanStartX = touch.clientX
+    this._touchPanStartY = touch.clientY
+    this._touchPanStartPanX = this._panX
+    this._touchPanStartPanY = this._panY
+  }
+
+  // The image point under the pinch center at the start of the pinch follows
+  // the pinch center.
   _handleTouchMove(e) {
     if (e.touches.length === 2) {
       e.stopPropagation()
       e.preventDefault()
       if (this._pinchStartDist) {
-        const dist = this._getPinchDist(e)
-        this._setZoom(
-          (this._pinchStartZoom * dist) / this._pinchStartDist,
-          this._getZoomAnchor(
-            (e.touches[0].clientX + e.touches[1].clientX) / 2,
-            (e.touches[0].clientY + e.touches[1].clientY) / 2
-          ),
-          this._pinchStart
+        const zoom = this._clampZoom(
+          (this._pinchStartZoom * this._getPinchDist(e)) / this._pinchStartDist
+        )
+        const factor = 1 - zoom / this._pinchStartZoom
+        const [x, y] = this._getPinchCenter(e)
+        this._setZoomPan(
+          zoom,
+          this._pinchStartPanX +
+            x -
+            this._pinchStartX +
+            this._pinchStartOffsetX * factor,
+          this._pinchStartPanY +
+            y -
+            this._pinchStartY +
+            this._pinchStartOffsetY * factor
         )
       }
     } else if (e.touches.length === 1 && this._zoom > 1) {
@@ -473,11 +562,9 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     }
     if (this._zoom > 1) {
       e.stopPropagation()
+      // the finger left over from a pinch pans from where the pinch ended
       if (e.touches.length === 1) {
-        this._touchPanStartX = e.touches[0].clientX
-        this._touchPanStartY = e.touches[0].clientY
-        this._touchPanStartPanX = this._panX
-        this._touchPanStartPanY = this._panY
+        this._startTouchPan(e.touches[0])
       }
     }
   }
@@ -488,16 +575,25 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     return Math.sqrt(dx * dx + dy * dy)
   }
 
+  _getPinchCenter(e) {
+    return [
+      (e.touches[0].clientX + e.touches[1].clientX) / 2,
+      (e.touches[0].clientY + e.touches[1].clientY) / 2,
+    ]
+  }
+
   // --- existing handlers ---
 
   _handleDownload() {
     window.location.assign(getMediaUrl(this._data.handle, true))
   }
 
-  _handleButtonClick() {
+  // Going to the page closes the lightbox, a click that opens a new tab
+  // leaves it open
+  _handleButtonClick(e) {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return
     const lightBox = this.shadowRoot.getElementById('gallery-lightbox')
     lightBox.open = false
-    fireEvent(this, 'nav', {path: `media/${this._data?.gramps_id}`})
   }
 
   _handleToggleRectButtonClick() {
@@ -507,33 +603,6 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
       this.rectHidden = !this.editRect
     } else {
       this.rectHidden = !this.rectHidden
-    }
-  }
-
-  _handleSaveRect(e) {
-    const img = this.shadowRoot.querySelector('grampsjs-img')
-    if (img === null) {
-      return
-    }
-    const imgBBox = img.getBBox()
-    const refBBox = e.detail.bbox
-    const left = Math.max(0, (refBBox.left - imgBBox.left) / imgBBox.width)
-    const right = Math.min(1, (refBBox.right - imgBBox.left) / imgBBox.width)
-    const top = Math.max(0, (refBBox.top - imgBBox.top) / imgBBox.height)
-    const bottom = Math.min(1, (refBBox.bottom - imgBBox.top) / imgBBox.height)
-    const rect = [
-      Math.round(100 * left),
-      Math.round(100 * top),
-      Math.round(100 * right),
-      Math.round(100 * bottom),
-    ]
-    if ((rect[2] - rect[0]) * (rect[3] - rect[1]) > 0 && this.index >= 0) {
-      const data = {ref: this.handle, rect}
-      fireEvent(this, 'edit:action', {
-        action: 'updateMediaRef',
-        index: this.index,
-        data,
-      })
     }
   }
 
@@ -555,10 +624,11 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
 
   _updateData(clear = true) {
     if (this.handle !== undefined && this.handle) {
+      const {handle} = this
       if (clear) this._data = {}
-      const handle = this.handle
       this.appState.apiGet(this.getUrl()).then(data => {
-        if (this.handle !== handle) return
+        // a response for a media shown earlier must not replace the current one
+        if (handle !== this.handle) return
         if ('data' in data) {
           this.error = false
           this._data = data.data
@@ -571,30 +641,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   }
 
   _getRectangles() {
-    const backlinks = this._data?.extended?.backlinks || {}
-    const references = this._data?.profile?.references || {}
-    if (Object.keys(backlinks).length === 0) {
-      return []
-    }
-    return Object.keys(backlinks)
-      .map(key =>
-        backlinks[key].map((obj, index) => {
-          const refs = key in references ? references[key] : []
-          const label =
-            refs.length >= index
-              ? getNameFromProfile(refs[index] || {}, key)
-              : '...'
-          return {
-            rect: obj?.media_list?.find(mobj => mobj.ref === this._data.handle)
-              ?.rect,
-            type: key,
-            label,
-            grampsId: obj.gramps_id,
-          }
-        })
-      )
-      .flat()
-      .filter(obj => obj.rect?.length > 0)
+    return getMediaRegions(this._data)
   }
 
   connectedCallback() {

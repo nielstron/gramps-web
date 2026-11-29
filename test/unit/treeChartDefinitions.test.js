@@ -1,4 +1,5 @@
-import {describe, it, expect, vi} from 'vitest'
+import {afterEach, describe, it, expect, vi} from 'vitest'
+import {render} from 'lit'
 import {
   chartDataUrl,
   chartDefinitions,
@@ -18,8 +19,29 @@ describe('chart definitions', () => {
     expect(values).toEqual({
       ancestors: 10,
       descendants: 4,
+      orientation: 'horizontal',
       nameDisplayFormat: chartNameDisplayFormat.surnameThenGiven,
     })
+  })
+
+  it('counts a number below the minimum as the minimum', () => {
+    const values = chartSettingValues(chartDefinitions.hourglass, {
+      hourglassChartAnc: 0,
+      hourglassChartDesc: 0,
+    })
+    expect(values.ancestors).toBe(1)
+    expect(values.descendants).toBe(1)
+    const relationship = chartSettingValues(chartDefinitions.relationship, {
+      relationshipChartAnc: 0,
+    })
+    expect(relationship.separation).toBe(0)
+  })
+
+  it('keeps any degree of separation from the minimum up', () => {
+    const {relationship} = chartDefinitions
+    expect(
+      chartSettingValues(relationship, {relationshipChartAnc: 20}).separation
+    ).toBe(20)
   })
 
   it('fetches one more generation than the settings count', () => {
@@ -60,6 +82,26 @@ describe('chart definitions', () => {
       'de'
     )
     expect(url).toBe('/api/views/relationship-graph/I1?degree=3&locale=de')
+  })
+
+  it('passes the app state to every chart', () => {
+    const appState = {settings: {symbolSet: 'text'}, i18n: {lang: 'en'}}
+    for (const [name, definition] of Object.entries(chartDefinitions)) {
+      const container = document.createElement('div')
+      render(
+        definition.render({
+          grampsId: 'I1',
+          values: chartSettingValues(definition, {}),
+          data: [],
+          canEdit: false,
+          appState,
+          expanded: new Set(),
+          state: {},
+        }),
+        container
+      )
+      expect(container.firstElementChild.appState, name).toBe(appState)
+    }
   })
 
   it('only allows adding people to the charts that have cards', () => {
@@ -109,6 +151,120 @@ describe('GrampsjsViewTree', () => {
     expect(apiGet).toHaveBeenCalledTimes(2)
   })
 
+  describe('number settings', () => {
+    const separation = chartDefinitions.relationship.settings[0]
+    const ancestors = chartDefinitions.ancestor.settings[0]
+
+    function makeSettingsView() {
+      vi.useFakeTimers()
+      const {view} = makeView()
+      const updateSettings = vi.fn()
+      view.appState.updateSettings = updateSettings
+      return {view, updateSettings}
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const input = value => ({value: String(value)})
+
+    it('saves only the last of quick changes', () => {
+      const {view, updateSettings} = makeSettingsView()
+      for (const value of [3, 4, 5]) {
+        view._changeNumberSetting(separation, input(value))
+        vi.advanceTimersByTime(200)
+      }
+      expect(updateSettings).not.toHaveBeenCalled()
+      vi.runAllTimers()
+      expect(updateSettings.mock.calls).toEqual([
+        [{relationshipChartAnc: 5}, false],
+      ])
+    })
+
+    it('saves each of two settings changed together', () => {
+      const {view, updateSettings} = makeSettingsView()
+      view._changeNumberSetting(separation, input(3))
+      view._changeNumberSetting(ancestors, input(7))
+      vi.runAllTimers()
+      expect(updateSettings.mock.calls).toEqual([
+        [{relationshipChartAnc: 3}, false],
+        [{treeChartAnc: 7}, false],
+      ])
+    })
+
+    it('saves and shows a value raised to the minimum and skips an empty field', () => {
+      const {view, updateSettings} = makeSettingsView()
+      const field = input(-3)
+      view._changeNumberSetting(separation, field)
+      vi.runAllTimers()
+      expect(field.value).toBe('0')
+      view._changeNumberSetting(separation, input(3))
+      view._changeNumberSetting(separation, input(''))
+      vi.runAllTimers()
+      expect(updateSettings.mock.calls).toEqual([
+        [{relationshipChartAnc: 0}, false],
+      ])
+    })
+
+    it('saves a high degree of separation unchanged', () => {
+      const {view, updateSettings} = makeSettingsView()
+      const field = input(40)
+      view._changeNumberSetting(separation, field)
+      vi.runAllTimers()
+      expect(field.value).toBe('40')
+      expect(updateSettings.mock.calls).toEqual([
+        [{relationshipChartAnc: 40}, false],
+      ])
+    })
+
+    it('drops a waiting change on reset and shows the default', () => {
+      const {view, updateSettings} = makeSettingsView()
+      view.view = 'relationship'
+      const field = document.createElement('input')
+      field.id = 'setting-separation'
+      field.value = '3'
+      const root = document.createElement('div')
+      root.append(field)
+      view.renderRoot = root
+      view._changeNumberSetting(separation, field)
+      view._resetSettings()
+      vi.runAllTimers()
+      // The fork's default depth for the relationship chart is ten generations
+      expect(field.value).toBe('10')
+      expect(updateSettings).toHaveBeenCalledOnce()
+      expect(updateSettings.mock.calls[0][0].relationshipChartAnc).toBe(10)
+    })
+  })
+
+  it('gives each setting its own input when the chart changes', () => {
+    const {view} = makeView()
+    view._ = s => s
+    const container = document.createElement('div')
+    const inputs = () =>
+      Object.fromEntries(
+        [...container.querySelectorAll('[id^="setting-"]')].map(input => [
+          input.id,
+          input,
+        ])
+      )
+    view.view = 'hourglass'
+    render(view.renderControls(), container)
+    const hourglass = inputs()
+    // The descendant chart has one setting less before the orientation
+    view.view = 'descendant'
+    render(view.renderControls(), container)
+    const descendant = inputs()
+    expect(Object.keys(descendant)).toEqual([
+      'setting-descendants',
+      'setting-orientation',
+      'setting-nameDisplayFormat',
+    ])
+    expect(Object.values(hourglass)).not.toContain(
+      descendant['setting-nameDisplayFormat']
+    )
+  })
+
   it('records each selected person in the history, also the first one', () => {
     const {view} = makeView()
     // The first person is selected before the view is first updated
@@ -116,10 +272,146 @@ describe('GrampsjsViewTree', () => {
     view.grampsId = 'I2'
     view.willUpdate(new Map())
     expect(view._history).toEqual(['I1', 'I2'])
-    view._prevPerson()
-    view.willUpdate(new Map())
-    expect(view.grampsId).toBe('I1')
-    expect(view._history).toEqual(['I1'])
+  })
+
+  describe('URL', () => {
+    function makeRoutedView(path, settings = {}) {
+      const {view} = makeView(settings)
+      view.grampsId = ''
+      view.settings = settings
+      view.active = true
+      view.appState.path = {page: 'tree', pageId: '', pageId2: '', ...path}
+      const navs = []
+      view.addEventListener('nav', e => navs.push(e.detail))
+      // Stands in for the app, which loads the page of each URL
+      const update = () => {
+        view.willUpdate(new Map())
+        view.updated(new Map())
+      }
+      return {view, navs, update}
+    }
+
+    it('shows the chart and the person in the URL', () => {
+      const {view, navs, update} = makeRoutedView(
+        {pageId: 'fan', pageId2: 'I7'},
+        {homePerson: 'I3', treeDefaultView: 'descendant'}
+      )
+      update()
+      expect(view.chart).toBe('fan')
+      expect(view.grampsId).toBe('I7')
+      expect(navs).toEqual([])
+    })
+
+    it('completes a URL without chart or person', () => {
+      const {view, navs, update} = makeRoutedView(
+        {},
+        {homePerson: 'I3', treeDefaultView: 'descendant'}
+      )
+      update()
+      expect(view.chart).toBe('descendant')
+      expect(view.grampsId).toBe('I3')
+      expect(navs).toEqual([{path: 'tree/descendant/I3', replace: true}])
+    })
+
+    it('replaces an unknown chart in the URL with the preferred one', () => {
+      const {view, navs, update} = makeRoutedView(
+        {pageId: 'fan', pageId2: 'I7'},
+        {homePerson: 'I3'}
+      )
+      update()
+      view.appState.path = {page: 'tree', pageId: 'pedigree', pageId2: 'I7'}
+      update()
+      // The fork's preferred chart is the relationship chart
+      expect(navs).toEqual([{path: 'tree/relationship/I7', replace: true}])
+    })
+
+    it('keeps the shown chart and person for a URL without them', () => {
+      const settings = {homePerson: 'I3', treeDefaultView: 'descendant'}
+      const {view, update} = makeRoutedView(
+        {pageId: 'fan', pageId2: 'I7'},
+        settings
+      )
+      update()
+      view.appState.path = {page: 'tree', pageId: '', pageId2: ''}
+      update()
+      expect(view.chart).toBe('fan')
+      expect(view.grampsId).toBe('I7')
+      // A new preferred chart is used
+      view.settings = {...settings, treeDefaultView: 'relationship'}
+      update()
+      expect(view.chart).toBe('relationship')
+    })
+
+    it('goes to the URL of a selected person or chart', () => {
+      const {view, navs, update} = makeRoutedView({
+        pageId: 'fan',
+        pageId2: 'I7',
+      })
+      update()
+      view._selectPerson({detail: {grampsId: 'I8'}})
+      view._handleTabChange({detail: {value: 'hourglass'}})
+      expect(navs).toEqual([
+        {path: 'tree/fan/I8', replace: false},
+        {path: 'tree/hourglass/I7', replace: false},
+      ])
+    })
+
+    it('ignores people selected while not shown', () => {
+      // The person page's tree button navigates itself; a hidden view must not
+      const settings = {homePerson: 'I3', treeDefaultView: 'descendant'}
+      const {view, navs, update} = makeRoutedView(
+        {pageId: 'fan', pageId2: 'I7'},
+        settings
+      )
+      view.active = false
+      // The preferred chart, before the view was first shown
+      view._selectPerson({detail: {grampsId: 'I8'}})
+      view.active = true
+      update()
+      view.active = false
+      // The shown chart
+      view._selectPerson({detail: {grampsId: 'I9'}})
+      // A new preferred chart
+      view.settings = {...settings, treeDefaultView: 'relationship'}
+      view._selectPerson({detail: {grampsId: 'I10'}})
+      expect(navs).toEqual([])
+    })
+
+    it('goes back to the previous person in the shown chart', () => {
+      const {view, navs, update} = makeRoutedView({
+        pageId: 'ancestor',
+        pageId2: 'I1',
+      })
+      update()
+      view.appState.path = {page: 'tree', pageId: 'ancestor', pageId2: 'I2'}
+      update()
+      view.appState.path = {page: 'tree', pageId: 'hourglass', pageId2: 'I2'}
+      update()
+      expect(view._history).toEqual(['I1', 'I2'])
+      view._prevPerson()
+      expect(navs).toEqual([{path: 'tree/hourglass/I1', replace: false}])
+      // An update before the URL arrives
+      update()
+      expect(view._history).toEqual(['I1', 'I2'])
+      view.appState.path = {page: 'tree', pageId: 'hourglass', pageId2: 'I1'}
+      update()
+      expect(view._history).toEqual(['I1'])
+      // Browser back shows I2 as a newly shown person
+      view.appState.path = {page: 'tree', pageId: 'hourglass', pageId2: 'I2'}
+      update()
+      expect(view._history).toEqual(['I1', 'I2'])
+    })
+
+    it('waits for a home person for a URL without a person', () => {
+      const {view, navs, update} = makeRoutedView({})
+      update()
+      expect(view.grampsId).toBe('')
+      expect(navs).toEqual([{path: 'tree/relationship', replace: true}])
+      view.appState.path = {page: 'tree', pageId: 'ancestor', pageId2: ''}
+      view.settings = {homePerson: 'I3'}
+      update()
+      expect(view.grampsId).toBe('I3')
+    })
   })
 
   it('does not pass people fetched for one chart to another', () => {
@@ -149,16 +441,13 @@ describe('GrampsjsViewTree', () => {
     expect(view._selectedPerson.gramps_id).toBe('I2')
   })
 
-  it('opens the page of the shown person while the selected person is loading', () => {
+  it('links to the page of the shown person while the selected person is loading', () => {
     const {view} = makeView()
     view._data = [{gramps_id: 'I1', profile: {name_given: 'Ann'}}]
     view.willUpdate(new Map())
     view.grampsId = 'I2'
     view.willUpdate(new Map())
-    const paths = []
-    view.addEventListener('nav', e => paths.push(e.detail.path))
-    view._goToPerson()
-    expect(paths).toEqual(['person/I1'])
+    expect(view._selectedPersonPath).toBe('person/I1')
   })
 
   describe('viewport keys', () => {
@@ -252,5 +541,80 @@ describe('GrampsjsViewTree', () => {
     await Promise.resolve()
     expect(view._data).toEqual([{handle: 'B'}])
     expect(view.loading).toBe(false)
+  })
+})
+
+describe('expanded branches', () => {
+  const flush = () => new Promise(resolve => setTimeout(resolve))
+
+  // A view of the ancestor chart of R (I1), with R and F (I2)
+  function makeBranchView() {
+    const {view, apiGet} = makeView()
+    view.willUpdate(new Map())
+    view._data = [
+      {handle: 'R', gramps_id: 'I1'},
+      {handle: 'F', gramps_id: 'I2'},
+    ]
+    apiGet.mockResolvedValue({
+      data: [
+        {handle: 'R', gramps_id: 'I1'},
+        {handle: 'F', gramps_id: 'I2'},
+        {handle: 'FF', gramps_id: 'I3'},
+      ],
+    })
+    const expand = (handle, direction = 'ancestors') =>
+      view._expandBranch({detail: {handle, direction}})
+    return {view, apiGet, expand}
+  }
+
+  const lastRules = apiGet => rulesOf(apiGet.mock.calls.at(-1)[0]).rules
+
+  it('fetches the people of the chart with those of the expanded branches', async () => {
+    const {view, apiGet, expand} = makeBranchView()
+    expand('F')
+    expect(lastRules(apiGet)).toEqual([
+      {name: 'IsLessThanNthGenerationAncestorOf', values: ['I1', 11]},
+      {name: 'IsLessThanNthGenerationDescendantOf', values: ['I1', 2]},
+      {name: 'IsLessThanNthGenerationAncestorOf', values: ['I2', 2]},
+    ])
+    // A second click while loading does not fetch again
+    expand('F')
+    expect(apiGet).toHaveBeenCalledTimes(1)
+    // The branch opens with the people it needs
+    expect(view._expanded.size).toBe(0)
+    await flush()
+    expect(view._data.map(person => person.handle)).toEqual(['R', 'F', 'FF'])
+    expect([...view._expanded]).toEqual(['F'])
+  })
+
+  it('fetches children for a branch of descendants', () => {
+    const {apiGet, expand} = makeBranchView()
+    expand('F', 'descendants')
+    expect(lastRules(apiGet).at(-1)).toEqual({
+      name: 'IsLessThanNthGenerationDescendantOf',
+      values: ['I2', 2],
+    })
+  })
+
+  it('keeps the expanded branches when the people are fetched again', async () => {
+    const {view, apiGet, expand} = makeBranchView()
+    expand('F')
+    await flush()
+    view.handleUpdateStaleData()
+    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(lastRules(apiGet)).toHaveLength(3)
+    await flush()
+    expect([...view._expanded]).toEqual(['F'])
+  })
+
+  it('forgets the branches of another person', async () => {
+    const {view, apiGet, expand} = makeBranchView()
+    expand('F')
+    await flush()
+    view.grampsId = 'I2'
+    view.willUpdate(new Map())
+    expect(view._expanded.size).toBe(0)
+    view._fetchIfNeeded()
+    expect(lastRules(apiGet)).toHaveLength(2)
   })
 })

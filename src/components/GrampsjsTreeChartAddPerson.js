@@ -245,6 +245,7 @@ export class GrampsjsTreeChartAddPerson extends GrampsjsAppStateMixin(
     if (['father', 'mother'].includes(this._relationship)) {
       return html`
         <grampsjs-form-childref
+          noPrivate
           @object:save="${this._handleExistingPersonSave}"
           @object:cancel="${this._cancelForm}"
           .appState="${this.appState}"

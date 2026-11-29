@@ -25,6 +25,7 @@ import {
   objectIconPath,
   objectTypeToEndpoint,
   objectTypePlural,
+  prefixSearchQuery,
 } from '../util.js'
 import {getRecentObjects, getTreeBookmarks} from '../api.js'
 import {
@@ -207,6 +208,7 @@ export class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(
       multiple: {type: Boolean},
       excludeHandles: {type: Array},
       suggestedObjects: {type: Array},
+      filter: {attribute: false},
       _data: {type: Array},
       _mode: {type: String},
       _query: {type: String},
@@ -225,6 +227,7 @@ export class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(
     this.multiple = false
     this.excludeHandles = []
     this.suggestedObjects = []
+    this.filter = null
     this._data = []
     this._mode = 'changed'
     this._query = ''
@@ -598,9 +601,7 @@ export class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(
     this._error = false
     this._data = []
     if (this._mode === 'suggested') {
-      this._data = this.suggestedObjects.filter(
-        obj => !this.excludeHandles.includes(obj.handle ?? obj.object?.handle)
-      )
+      this._data = this.suggestedObjects.filter(obj => this._isOffered(obj))
     } else if (this._mode === 'recent') {
       await this._fetchRecentData(fetchId)
     } else if (this._mode === 'bookmarks') {
@@ -619,9 +620,7 @@ export class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(
     const data = await this.appState.apiGet(url)
     if (this._fetchId !== fetchId) return
     if ('data' in data) {
-      this._data = data.data.filter(
-        obj => !this.excludeHandles.includes(obj.handle ?? obj.object?.handle)
-      )
+      this._data = data.data.filter(obj => this._isOffered(obj))
       if (value) {
         const linked = new Set(
           this.suggestedObjects.map(obj => obj.handle ?? obj.object?.handle)
@@ -664,9 +663,7 @@ export class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(
     const data = await this.appState.apiGet(url)
     if (this._fetchId !== fetchId) return
     if ('data' in data) {
-      this._data = data.data.filter(
-        obj => !this.excludeHandles.includes(obj.handle ?? obj.object?.handle)
-      )
+      this._data = data.data.filter(obj => this._isOffered(obj))
     } else {
       this._data = []
       this._error = true
@@ -699,31 +696,28 @@ export class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(
     const data = await this.appState.apiGet(url)
     if (this._fetchId !== fetchId) return
     if ('data' in data) {
-      this._data = data.data.filter(
-        obj => !this.excludeHandles.includes(obj.handle ?? obj.object?.handle)
-      )
+      this._data = data.data.filter(obj => this._isOffered(obj))
     } else {
       this._data = []
       this._error = true
     }
   }
 
+  // Whether a loaded result is listed: not excluded, and accepted by
+  // `filter` if one is set
+  _isOffered(obj) {
+    return (
+      !this.excludeHandles.includes(obj.handle ?? obj.object?.handle) &&
+      (!this.filter || this.filter(obj))
+    )
+  }
+
   _getFetchUrl(value) {
     const typeParam = this._buildTypeParam()
     const lang = this.appState.i18n.lang || 'en'
-    if (window._oldSearchBackend) {
-      const typeClause = this.objectType ? ` AND type:${this.objectType}` : ''
-      return value
-        ? `/api/search/?locale=${lang}&profile=all&query=${encodeURIComponent(
-            `${value}*${typeClause}`
-          )}&page=1&pagesize=20`
-        : `/api/search/?sort=-change&locale=${lang}&profile=all&query=${encodeURIComponent(
-            `type:${this.objectType || '*'}`
-          )}&page=1&pagesize=20`
-    }
     if (!value) return `/api/views/recent-changes?limit=20${typeParam}`
     return `/api/search/?locale=${lang}&summary=1&page=1&pagesize=20&query=${encodeURIComponent(
-      `${value}*`
+      prefixSearchQuery(value)
     )}${typeParam}`
   }
 

@@ -10,6 +10,7 @@ import '@material/web/button/outlined-button.js'
 import './GrampsjsNoteContent.js'
 import './GrampsjsTimedelta.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {fetchInlineMedia} from '../inlineImages.js'
 
 export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -29,7 +30,7 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
 
         h3.author {
           font-family: var(--grampsjs-body-font-family);
-          font-weight: 300;
+          font-weight: var(--grampsjs-font-weight-body);
           font-size: 16px;
           text-transform: uppercase;
           letter-spacing: 0.15em;
@@ -37,7 +38,8 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
           text-align: center;
         }
 
-        #img-container grampsjs-img {
+        #img-container grampsjs-img,
+        #img-container grampsjs-media-player {
           display: flex;
           justify-content: center;
         }
@@ -84,6 +86,7 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
     return {
       source: {type: Object},
       note: {type: Object},
+      _inlineMedia: {type: Object},
     }
   }
 
@@ -91,6 +94,7 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.source = {}
     this.note = {}
+    this._inlineMedia = {}
   }
 
   render() {
@@ -138,10 +142,13 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
                   .content=${this.note.text.string}
                 ></grampsjs-markdown>`
               : html`<grampsjs-note-content
-                  grampsId="${this.note.grampsId}"
-                  content="${this.note?.formatted?.html ||
-                  this.note?.text?.string ||
-                  'Error loading note'}"
+                  grampsId="${this.note?.grampsId}"
+                  .inlineMedia="${this._inlineMedia}"
+                  content="${this.note
+                    ? this.note.formatted?.html ||
+                      this.note.text?.string ||
+                      'Error loading note'
+                    : ''}"
                 >
                 </grampsjs-note-content>`}
           </div>
@@ -161,6 +168,16 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
           attribute.value === userId
       )
     )
+  }
+
+  updated(changed) {
+    if (changed.has('note')) this._fetchInlineMedia()
+  }
+
+  async _fetchInlineMedia() {
+    const {note} = this
+    const inlineMedia = await fetchInlineMedia(this.appState, note?.text)
+    if (note === this.note) this._inlineMedia = inlineMedia
   }
 }
 

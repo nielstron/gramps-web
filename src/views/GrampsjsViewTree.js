@@ -1,11 +1,11 @@
-import {css, html} from 'lit'
-import {ifDefined} from 'lit/directives/if-defined.js'
+import {css, html, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {map} from 'lit/directives/map.js'
+import {repeat} from 'lit/directives/repeat.js'
 
-import '@material/mwc-textfield'
+import '@material/web/textfield/filled-text-field.js'
 import '@material/web/button/filled-button'
-import '@material/web/button/outlined-button'
+import '@material/web/button/filled-tonal-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/dialog/dialog.js'
 import '@material/web/fab/fab.js'
@@ -21,7 +21,6 @@ import {
   mdiFitToScreen,
   mdiHomeAccount,
   mdiPencil,
-  mdiPlus,
   mdiTargetAccount,
   mdiTransitConnectionVariant,
 } from '@mdi/js'
@@ -30,14 +29,16 @@ import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import '../components/GrampsjsFormSelectObject.js'
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsPillToggle.js'
+import '../components/GrampsjsDownloadButton.js'
 import '../components/GrampsjsTooltip.js'
 import '../components/GrampsjsTreeChartAddPerson.js'
 import {
   chartDataUrl,
   chartDefinitions,
   chartSettingValues,
+  clampSettingValue,
 } from './treeChartDefinitions.js'
-import {chartNameDisplayFormat, fireEvent, isKeyEventInInput} from '../util.js'
+import {fireEvent, isKeyEventInInput} from '../util.js'
 import {chartTransitionDuration, formatChartName} from '../charts/util.js'
 import {renderPersonAvatar} from '../components/personListUtils.js'
 import {iconButtonColorStyles, listAvatarStyles} from '../SharedStyles.js'
@@ -48,17 +49,25 @@ import {
 } from '../icons.js'
 import {
   DEFAULT_TREE_VIEW,
+  TREE_VIEWS,
   getTreePath,
   getTreeViewForTab,
   getTreeViewTabIndex,
   normalizeTreeView,
+  treeViewPath,
 } from '../treeDefaults.js'
+import {appUrl} from '../appUrl.js'
 
 // Zoom factor of one zoom step, distance of one pan step in pixels, and the
 // duration of a zoom or pan in milliseconds
 const zoomStep = 1.25
 const panStep = 100
 const viewportDuration = 300
+
+// Milliseconds a number setting waits after its last change before it is
+// saved, so that clicking through the steps of the field fetches the people
+// of the chart once
+const numberSettingDelay = 600
 
 // Changes of the chart viewport, by name
 const viewportActions = {
@@ -92,6 +101,9 @@ const keyHandlingElements = ['grampsjs-pill-toggle', 'md-menu', 'md-dialog']
 // it needs and edit mode. People are fetched again only when the request
 // changes, and a response that arrives after a newer request was sent is
 // ignored.
+//
+// The branches of a tree chart can grow by one generation at a time. The
+// people of the expanded branches are fetched with the others.
 export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   static get styles() {
     return [
@@ -128,7 +140,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         }
 
         #chart {
-          height: calc(100vh - 153px);
+          height: calc(var(--grampsjs-content-height) - 85px);
           margin-left: -40px;
           margin-right: -40px;
           margin-bottom: -25px;
@@ -141,13 +153,8 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           }
         }
 
-        @media (max-width: 599px) {
-          #chart {
-            height: calc(100vh - 145px);
-          }
-        }
-
-        #controls md-icon-button {
+        #controls md-icon-button,
+        #controls grampsjs-download-button {
           --md-icon-button-icon-size: 26px;
         }
 
@@ -170,6 +177,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           color: var(--grampsjs-body-font-color);
           font: inherit;
           text-align: left;
+          text-decoration: none;
           cursor: pointer;
         }
 
@@ -208,12 +216,12 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
         #selected-person .gramps-id {
           font-size: 12px;
-          color: var(--grampsjs-body-font-color-50);
+          color: var(--grampsjs-text-secondary-color);
         }
 
         #selected-person .chevron {
           flex: none;
-          color: var(--grampsjs-body-font-color-50);
+          color: var(--grampsjs-text-secondary-color);
         }
 
         #controls .divider {
@@ -242,7 +250,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           --md-menu-item-one-line-container-height: 48px;
         }
 
-        #menu-controls mwc-textfield {
+        #menu-controls md-filled-text-field {
           width: 6em;
         }
 
@@ -263,6 +271,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       _history: {type: Array},
       _currentTabId: {type: Number},
       _data: {type: Array},
+      _expanded: {type: Object},
       _editMode: {type: Boolean},
       _chartState: {type: Object},
     }
@@ -274,15 +283,24 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     this.targetGrampsId = ''
     this.view = DEFAULT_TREE_VIEW
     this._history = this.grampsId ? [this.grampsId] : []
+    this._backTo = undefined
     this._currentTabId = getTreeViewTabIndex(DEFAULT_TREE_VIEW)
     this._appliedTreeDefaultView = null
     this._data = []
     this._dataChart = undefined
     this._dataUrl = ''
     this._dataRequest = 0
+    // The expanded branches of the shown chart and person, by the handle of
+    // the person, with their Gramps ID and the direction of the branch
+    this._branches = new Map()
+    this._branchesOf = ''
+    // The handles of the expanded branches that the fetched people include
+    this._expanded = new Set()
     this._selectedPerson = undefined
     this._editMode = false
     this._chartState = {}
+    // The timers of number settings waiting to be saved, by setting key
+    this._settingTimers = new Map()
     this._boundSelectPerson = this._selectPerson.bind(this)
     this._boundToggleEditMode = this._toggleEditMode.bind(this)
     this._boundDisableEditMode = this._disableEditMode.bind(this)
@@ -330,14 +348,20 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    if (changed.has('view')) {
-      this._currentTabId = getTreeViewTabIndex(this.view)
+    if (this.active) {
+      this._readPath()
     }
-    // The history gets each newly selected person, also one selected while
-    // the view was not active
+    this._currentTabId = getTreeViewTabIndex(this.chart)
+    // The history gets each newly shown person. Going back to the previous
+    // person removes the last one instead, once that person is shown.
     if (this.grampsId && this.grampsId !== this._history.at(-1)) {
-      // limit history to 100 people
-      this._history = [...this._history, this.grampsId].slice(-100)
+      if (this.grampsId === this._backTo) {
+        this._history = this._history.slice(0, -1)
+      } else {
+        // limit history to 100 people
+        this._history = [...this._history, this.grampsId].slice(-100)
+      }
+      this._backTo = undefined
     }
     // The selected person shown below the chart, who stays until the people
     // of a newly selected person arrive
@@ -352,13 +376,17 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._dataUrl = ''
       this._chartState = {}
     }
+    // Expanded branches belong to one chart of one person
+    const branchesOf = `${this.chart}:${this.grampsId}`
+    if (branchesOf !== this._branchesOf) {
+      this._branchesOf = branchesOf
+      this._branches = new Map()
+      this._expanded = new Set()
+    }
   }
 
   update(changed) {
     super.update(changed)
-    if (this.active && (changed.has('active') || changed.has('settings'))) {
-      this._applyPreferredTabIfNeeded()
-    }
     // A chart that changed during this update fetches in the next one
     if (this.chart === this._dataChart) {
       this._fetchIfNeeded()
@@ -367,6 +395,9 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   updated(changed) {
     super.updated(changed)
+    if (this.active) {
+      this._completePath()
+    }
     if (changed.has('_currentTabId')) {
       fireEvent(this, 'edit-mode:off', {})
     }
@@ -392,7 +423,8 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       this.definition,
       this.grampsId,
       this.settingValues,
-      this.appState?.i18n?.lang
+      this.appState?.i18n?.lang,
+      [...this._branches.values()]
     )
     if (url !== this._dataUrl) {
       this._dataUrl = url
@@ -403,6 +435,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   async _fetchData(url) {
     this._dataRequest += 1
     const request = this._dataRequest
+    const expanded = new Set(this._branches.keys())
     this.loading = true
     const data = await this.appState.apiGet(url)
     if (request !== this._dataRequest) {
@@ -412,9 +445,22 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     if ('data' in data) {
       this.error = false
       this._data = this.definition.getDataItems?.(data.data) ?? data.data
+      this._expanded = expanded
     } else if ('error' in data) {
       this.error = true
       this._errorMessage = data.error
+    }
+  }
+
+  // Shows one more generation in a branch of the chart
+  _expandBranch(e) {
+    const {handle, direction} = e.detail
+    const grampsId = this._data.find(
+      person => person.handle === handle
+    )?.gramps_id
+    if (grampsId && !this._branches.has(handle)) {
+      this._branches.set(handle, {grampsId, direction})
+      this._fetchIfNeeded()
     }
   }
 
@@ -427,7 +473,9 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       <div id="tabs">${this.renderTabs()}</div>
       <div style="position: relative;">
         <div id="controls">${this.renderControls()}</div>
-        <div id="chart">${this.renderChart()}</div>
+        <div id="chart" @pedigree:expand-branch=${this._expandBranch}>
+          ${this.renderChart()}
+        </div>
         ${this.renderSelectedPerson()}
       </div>
       ${editable && this.appState.permissions.canEdit && !this._editMode
@@ -449,9 +497,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       e.detail?.value ?? getTreeViewForTab(e.target?.activeTabIndex)
     )
     fireEvent(this, 'edit-mode:off', {})
-    fireEvent(this, 'nav', {
-      path: getTreePath(view, this.grampsId, this.targetGrampsId),
-    })
+    this._navigate(view, this.grampsId)
   }
 
   // A segmented control to switch between the charts
@@ -511,6 +557,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         canEdit: this._editMode,
         appState: this.appState,
         state: this._chartState,
+        expanded: this._expanded,
       })
     )
     if (!definition.editable) {
@@ -525,11 +572,11 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   renderFab() {
     return html`
-      <md-fab variant="secondary" @click="${this._enableEditMode}">
+      <md-fab variant="primary" @click="${this._enableEditMode}">
         <grampsjs-icon
           slot="icon"
           .path="${mdiPencil}"
-          color="var(--mdc-theme-on-secondary)"
+          color="currentColor"
         ></grampsjs-icon>
       </md-fab>
     `
@@ -567,6 +614,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       ${this.definition.zoomable ? this.renderViewportControls() : ''}
       ${this.definition.renderControls?.(this) ?? ''}
       <span class="divider"></span>
+      ${this.definition.exportable ? this.renderExportControls() : ''}
       <md-icon-button
         id="btn-controls"
         aria-label="${this._('Preferences')}"
@@ -579,7 +627,11 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       <md-dialog id="menu-controls">
         <div slot="content">
           <table>
-            ${this.definition.settings.map(
+            ${repeat(
+              this.definition.settings,
+              // Each setting has its own input, so that an input does not
+              // keep what it showed for another chart's setting
+              setting => setting.key,
               setting => html`
                 <tr>
                   <td>${this._(setting.label)}</td>
@@ -602,7 +654,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   // The selected person, with the avatar of person lists, their name in the
-  // chart's name display format and their Gramps ID, as a button that opens
+  // chart's name display format and their Gramps ID, as a link to
   // their page
   renderSelectedPerson() {
     const profile = this._selectedPerson?.profile
@@ -611,10 +663,10 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     const name = formatChartName(profile, this.settingValues.nameDisplayFormat)
     return html`
-      <button
+      <a
         id="selected-person"
+        href="${appUrl(`/${this._selectedPersonPath}`)}"
         aria-label="${this._('Person Details')}: ${name}"
-        @click=${this._goToPerson}
       >
         <span class="avatar"
           >${renderPersonAvatar(this._selectedPerson, profile.sex)}</span
@@ -630,7 +682,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           height="20"
           width="20"
         ></grampsjs-icon>
-      </button>
+      </a>
       <grampsjs-tooltip for="selected-person" .appState="${this.appState}"
         >${this._('Person Details')}</grampsjs-tooltip
       >
@@ -662,14 +714,32 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     `
   }
 
+  // Saves the chart as an SVG file named after the selected person and the
+  // chart
+  renderExportControls() {
+    return html`
+      <grampsjs-download-button
+        filename="${this.grampsId}-${this.chart}.svg"
+        mimeType="image/svg+xml"
+        .content=${() => this._chartComponent()?.svgDocument() ?? null}
+        .appState="${this.appState}"
+      ></grampsjs-download-button>
+    `
+  }
+
+  // The component of the chart
+  _chartComponent() {
+    return this.renderRoot?.querySelector(
+      '#chart grampsjs-tree-chart, #chart grampsjs-relationship-chart, #chart grampsjs-fan-chart'
+    )
+  }
+
   // The viewport of the chart, if it has viewport controls
   _chartViewport() {
     if (!this.definition.zoomable) {
       return undefined
     }
-    return this.renderRoot?.querySelector(
-      '#chart grampsjs-tree-chart, #chart grampsjs-relationship-chart'
-    )?.viewport
+    return this._chartComponent()?.viewport
   }
 
   _runViewportAction(action) {
@@ -709,33 +779,32 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   _renderSettingInput(setting) {
     const value = this.settingValues[setting.name]
-    if (setting.type === 'nameDisplayFormat') {
+    if (setting.type === 'select') {
       return html`
         <md-filled-select
-          id="name-display-format"
+          id="setting-${setting.name}"
           @change=${e => this._changeSetting(setting, e.target.value)}
         >
           ${map(
-            Object.values(chartNameDisplayFormat),
-            format => html`<md-select-option
-              value="${format}"
-              ?selected="${format === value}"
+            setting.options,
+            option => html`<md-select-option
+              value="${option.value}"
+              ?selected="${option.value === value}"
             >
-              <div slot="headline">${this._(format)}</div>
+              <div slot="headline">${this._(option.label)}</div>
             </md-select-option>`
           )}
         </md-filled-select>
       `
     }
     return html`
-      <mwc-textfield
+      <md-filled-text-field
+        id="setting-${setting.name}"
         value=${value}
         type="number"
-        min=${setting.min}
-        size=${ifDefined(setting.size)}
-        @change=${e =>
-          this._changeSetting(setting, parseInt(e.target.value, 10))}
-      ></mwc-textfield>
+        min=${setting.min ?? nothing}
+        @change=${e => this._changeNumberSetting(setting, e.target)}
+      ></md-filled-text-field>
     `
   }
 
@@ -743,7 +812,43 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     this.appState.updateSettings({[setting.key]: value}, false)
   }
 
+  // Saves the value of a number setting's input, raised to its minimum, once it
+  // has not changed for `numberSettingDelay`, and shows the saved value in the
+  // input. An empty input is not saved.
+  _changeNumberSetting(setting, input) {
+    clearTimeout(this._settingTimers.get(setting.key))
+    const value = parseInt(input.value, 10)
+    if (Number.isNaN(value)) {
+      this._settingTimers.delete(setting.key)
+      return
+    }
+    this._settingTimers.set(
+      setting.key,
+      setTimeout(() => {
+        this._settingTimers.delete(setting.key)
+        const saved = clampSettingValue(setting, value)
+        // The input binding does not update an input whose setting keeps
+        // its value
+        input.value = String(saved)
+        this._changeSetting(setting, saved)
+      }, numberSettingDelay)
+    )
+  }
+
   _resetSettings() {
+    // A number setting waiting to be saved would undo its reset
+    for (const timer of this._settingTimers.values()) {
+      clearTimeout(timer)
+    }
+    this._settingTimers.clear()
+    // The input of a setting whose saved value is the default would keep
+    // showing an unsaved change
+    for (const setting of this.definition.settings) {
+      const input = this.renderRoot?.querySelector?.(`#setting-${setting.name}`)
+      if (setting.type === 'number' && input) {
+        input.value = String(setting.default)
+      }
+    }
     this.appState.updateSettings(
       Object.fromEntries(
         this.definition.settings.map(setting => [setting.key, setting.default])
@@ -802,53 +907,49 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   // Shown whenever no home person is set. An empty tree has nobody to pick, so
-  // it offers person creation. The first person becomes the home person, which
-  // brings the user straight back here with a chart to look at.
+  // users who can add people are shown how to start: creating a person or
+  // importing. The first person created becomes the home person, which brings
+  // the user straight back here with a chart to look at.
   _renderNoHomePerson() {
-    // A missing object_counts counts as empty: person creation leads somewhere
-    // either way, while the picker has nothing to offer an empty tree.
+    // A missing object_counts counts as empty: person creation and import lead
+    // somewhere either way, while the picker has nothing to offer an empty
+    // tree.
     const hasPeople = this.appState.dbInfo?.object_counts?.people
+    if (!hasPeople && this.appState.permissions?.canAdd) {
+      return html`
+        <div class="with-margin">
+          <grampsjs-get-started
+            .appState="${this.appState}"
+          ></grampsjs-get-started>
+        </div>
+      `
+    }
     // The Home link is the escape hatch for users whose permissions leave them
     // no action below.
     return html`
       <div class="with-margin">
         <p>
           ${this._('No Home Person set.')}
-          <a href="/">${this._('Home')}</a>
+          <a href="${appUrl('/')}">${this._('Home')}</a>
         </p>
-        ${hasPeople
-          ? this._renderHomePersonPicker()
-          : this._renderAddFirstPerson()}
+        ${hasPeople ? this._renderHomePersonPicker() : ''}
       </div>
-    `
-  }
-
-  _renderAddFirstPerson() {
-    if (!this.appState.permissions?.canAdd) {
-      return ''
-    }
-    return html`
-      <md-filled-button href="/new_person">
-        <grampsjs-icon
-          slot="icon"
-          path="${mdiPlus}"
-          color="var(--md-filled-button-label-text-color, var(--mdc-theme-on-primary))"
-        ></grampsjs-icon>
-        ${this._('New Person')}
-      </md-filled-button>
     `
   }
 
   _renderHomePersonPicker() {
     return html`
-      <md-outlined-button id="select-home-person" @click="${this._openPicker}">
+      <md-filled-tonal-button
+        id="select-home-person"
+        @click="${this._openPicker}"
+      >
         <grampsjs-icon
           slot="icon"
           path="${mdiPencil}"
-          color="var(--md-outlined-button-label-text-color, var(--mdc-theme-primary))"
+          color="currentColor"
         ></grampsjs-icon>
         ${this._('Set _Home Person')}
-      </md-outlined-button>
+      </md-filled-tonal-button>
       <grampsjs-form-select-object
         @select-object:changed="${this._handleHomePerson}"
         objectType="person"
@@ -873,7 +974,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         : await this.appState.updateSettings({homePerson: grampsId}, true)
       if (!result || 'data' in result) {
         fireEvent(this, 'nav', {
-          path: getTreePath(this.view, grampsId, this.targetGrampsId),
+          path: getTreePath(this.chart, grampsId, this.targetGrampsId),
           replaceHistory: true,
         })
       }
@@ -882,50 +983,81 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     e.stopPropagation()
   }
 
+  // Shows the previous person in the shown chart. The history is shortened
+  // when that person arrives from the URL.
   _prevPerson() {
-    this._history.pop()
-    this.grampsId = this._history.pop()
+    this._backTo = this._history.at(-2)
+    this._navigate(this.chart, this._backTo)
   }
 
   _backToHomePerson() {
+    this._navigate(this.chart, this.settings.homePerson)
+  }
+
+  // Shows `grampsId` in `chart` by going to its URL, which adds an entry to
+  // the browser history, or with `replace`, replaces the current one. The
+  // connection graph keeps the person `grampsId` is connected to.
+  _navigate(chart, grampsId, replace = false) {
     fireEvent(this, 'nav', {
-      path: getTreePath(
-        this.view,
-        this.settings.homePerson,
-        this.targetGrampsId
-      ),
+      path: treeViewPath(chart, grampsId, this.targetGrampsId),
+      replace,
     })
   }
 
-  // Opens the page of the person shown below the controls bar, who is the
-  // previous person while a newly selected person is loading
-  _goToPerson() {
-    const grampsId = this._selectedPerson?.gramps_id ?? this.grampsId
-    fireEvent(this, 'nav', {path: `person/${grampsId}`})
+  get _preferredView() {
+    return this.settings?.treeDefaultView ?? DEFAULT_TREE_VIEW
   }
 
-  _applyPreferredTabIfNeeded() {
-    if (this.view) {
-      this._currentTabId = getTreeViewTabIndex(this.view)
-      return
+  // The chart for a URL without one: the preferred chart at first and when
+  // it has changed since, otherwise the shown chart
+  get _chartWithoutPath() {
+    return this._preferredView === this._appliedTreeDefaultView
+      ? this.chart
+      : this._preferredView
+  }
+
+  // Reads the chart and the person from the URL,
+  // /tree/<chart>/<grampsId>[/<targetGrampsId>], where the connection graph
+  // has the person `grampsId` is connected to. A URL without a chart gets
+  // `_chartWithoutPath`, one with an unknown chart the preferred chart. A URL
+  // without a person keeps the shown people, at first the home person.
+  _readPath() {
+    const {pageId, pageId2, pageId3} = this.appState?.path ?? {}
+    let chart = this._chartWithoutPath
+    if (TREE_VIEWS.includes(pageId)) {
+      chart = pageId
+    } else if (pageId) {
+      chart = this._preferredView
     }
-    const preferredView = this.settings?.treeDefaultView ?? DEFAULT_TREE_VIEW
-    if (preferredView === this._appliedTreeDefaultView) {
-      return
-    }
-    const preferredIndex = getTreeViewTabIndex(preferredView)
-    this._appliedTreeDefaultView = preferredView
-    if (this._currentTabId !== preferredIndex) {
-      this._currentTabId = preferredIndex
+    this.view = chart
+    this._appliedTreeDefaultView = this._preferredView
+    this.grampsId = pageId2 || this.grampsId || this.settings?.homePerson || ''
+    if (pageId2) {
+      this.targetGrampsId = pageId3 || ''
     }
   }
 
-  async _selectPerson(event) {
+  // Replaces a URL that does not name the shown chart and people with one
+  // that does
+  _completePath() {
+    const {pageId, pageId2, pageId3} = this.appState?.path ?? {}
+    const path = ['tree', pageId, pageId2, pageId3].filter(Boolean).join('/')
+    if (path !== treeViewPath(this.chart, this.grampsId, this.targetGrampsId)) {
+      this._navigate(this.chart, this.grampsId, true)
+    }
+  }
+
+  get _selectedPersonPath() {
+    return `person/${this._selectedPerson?.gramps_id ?? this.grampsId}`
+  }
+
+  // Shows a person selected in a chart in the shown chart. A selection while
+  // the view is hidden is ignored, such as a delayed one from a chart after a
+  // person card has opened the person's page.
+  _selectPerson(event) {
     const {grampsId} = event.detail
     if (!this.active || !grampsId) return
-    fireEvent(this, 'nav', {
-      path: getTreePath(this.view, grampsId, this.targetGrampsId),
-    })
+    this._navigate(this.chart, grampsId)
   }
 }
 

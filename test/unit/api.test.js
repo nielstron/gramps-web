@@ -5,13 +5,31 @@ import {
   apiRegisterUser,
   apiResetPassword,
   apiGetOIDCConfig,
+  apiGetRegistrationEnabled,
+  apiOIDCLogin,
+  apiPutPostDelete,
   Auth,
   createFirstTree,
   getSettings,
+  isTreeMismatch,
   storeAuthToken,
+  TreeMismatchError,
   updateSettings,
   updateTaskStatus,
 } from '../../src/api.js'
+
+// jwtDecode only base64-decodes the payload, so no signature is needed.
+function makeFakeJwt(claims) {
+  const encode = obj =>
+    btoa(JSON.stringify(obj))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=/g, '')
+  return `${encode({alg: 'HS256', typ: 'JWT'})}.${encode(claims)}.sig`
+}
+
+// Far-future expiry, so Auth treats the token as fresh and skips refreshing.
+const exp = 9999999999
 
 describe('tree-dependent settings', () => {
   beforeEach(() => {
@@ -123,6 +141,65 @@ describe('Auth token refresh', () => {
     const auth = new Auth()
 
     await expect(auth.getValidAccessToken(true)).resolves.toBeNull()
+  })
+})
+
+describe('apiGet conditional requests', () => {
+  const mockAuth = {
+    getValidAccessToken: vi.fn().mockResolvedValue('test-token'),
+  }
+
+  function stubResponse(status, headers = {}) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status,
+        ok: status === 200,
+        statusText: '',
+        json: () =>
+          status === 304
+            ? Promise.reject(new SyntaxError('empty body'))
+            : Promise.resolve([{id: 1}]),
+        headers: {get: name => headers[name] ?? null},
+      })
+    )
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends no If-None-Match without an etag', async () => {
+    stubResponse(200)
+    await apiGet(mockAuth, '/api/transactions/history/')
+    const [, options] = fetch.mock.calls[0]
+    expect(options.headers).not.to.have.property('If-None-Match')
+  })
+
+  it('sends If-None-Match and reports a 304 as not modified', async () => {
+    stubResponse(304, {ETag: '"abc"', 'X-Total-Count': '7'})
+    const result = await apiGet(mockAuth, '/api/transactions/history/', {
+      etag: '"abc"',
+    })
+    const [, options] = fetch.mock.calls[0]
+    expect(options.headers).to.have.property('If-None-Match', '"abc"')
+    expect(result).to.deep.equal({
+      notModified: true,
+      total_count: '7',
+      etag: '"abc"',
+    })
+  })
+
+  it('returns data and the new etag on a 200', async () => {
+    stubResponse(200, {ETag: '"def"', 'X-Total-Count': '1'})
+    const result = await apiGet(mockAuth, '/api/transactions/history/', {
+      etag: '"abc"',
+    })
+    expect(result).to.deep.equal({
+      data: [{id: 1}],
+      total_count: '1',
+      etag: '"def"',
+    })
   })
 })
 
@@ -324,6 +401,62 @@ describe('apiRegisterUser error handling', () => {
   })
 })
 
+describe('apiGetRegistrationEnabled', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const stubFetch = response => {
+    const fetchMock = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('reports what the server says', async () => {
+    for (const enabled of [true, false]) {
+      stubFetch({ok: true, status: 200, json: () => Promise.resolve({enabled})})
+      expect(await apiGetRegistrationEnabled()).toBe(enabled)
+    }
+  })
+
+  it('asks about the given tree', async () => {
+    const fetchMock = stubFetch({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({enabled: true}),
+    })
+    await apiGetRegistrationEnabled('tree a')
+    expect(fetchMock.mock.calls[0][0]).toMatch(
+      /\/api\/register\/config\/\?tree=tree\+a$/
+    )
+  })
+
+  it('asks without a tree when none is given', async () => {
+    const fetchMock = stubFetch({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({enabled: true}),
+    })
+    await apiGetRegistrationEnabled()
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/register\/config\/$/)
+  })
+
+  it('resolves to null for a backend without the endpoint', async () => {
+    stubFetch({ok: false, status: 404, json: () => Promise.resolve({})})
+    expect(await apiGetRegistrationEnabled()).toBeNull()
+  })
+
+  it('resolves to null without a boolean answer', async () => {
+    stubFetch({ok: true, status: 200, json: () => Promise.resolve({})})
+    expect(await apiGetRegistrationEnabled()).toBeNull()
+  })
+
+  it('resolves to null when the request fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
+    expect(await apiGetRegistrationEnabled()).toBeNull()
+  })
+})
+
 describe('apiGetOIDCConfig error handling', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -372,6 +505,51 @@ describe('apiGetOIDCConfig error handling', () => {
 
     const result = await apiGetOIDCConfig()
     expect(result.error).toBeDefined()
+  })
+})
+
+describe('apiOIDCLogin', () => {
+  let target
+
+  beforeEach(() => {
+    target = null
+    vi.stubGlobal('location', {
+      get href() {
+        return 'https://gramps.example.com/login'
+      },
+      set href(url) {
+        target = new URL(url, 'https://gramps.example.com')
+      },
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends the tree a new account is created in (#1661)', async () => {
+    await apiOIDCLogin('custom', 'tree-1')
+    expect(target.pathname).toBe('/api/oidc/login/')
+    expect(target.searchParams.get('provider')).toBe('custom')
+    expect(target.searchParams.get('tree')).toBe('tree-1')
+  })
+
+  it('leaves the tree out when there is none', async () => {
+    await apiOIDCLogin('custom')
+    expect(target.searchParams.get('provider')).toBe('custom')
+    expect(target.searchParams.has('tree')).toBe(false)
+  })
+
+  it('encodes the provider and tree', async () => {
+    await apiOIDCLogin('a&b', 'x y')
+    expect(target.searchParams.get('provider')).toBe('a&b')
+    expect(target.searchParams.get('tree')).toBe('x y')
+  })
+
+  it('refuses a missing provider without navigating', async () => {
+    const result = await apiOIDCLogin('', 'tree-1')
+    expect(result.error).toBeDefined()
+    expect(target).toBeNull()
   })
 })
 
@@ -561,5 +739,290 @@ describe('Auth.signout', () => {
 
     expect(fetch).not.toHaveBeenCalled()
     expect(events[0].detail.redirecting).toBe(false)
+  })
+})
+
+describe('isTreeMismatch', () => {
+  it('is true when a pinned tab sees a token for a different tree', () => {
+    expect(isTreeMismatch('tree-a', 'tree-b')).to.be.true
+    expect(isTreeMismatch('tree-a', 'tree-a')).to.be.false
+  })
+
+  it('is true when a pinned tab sees a token that lost its tree claim', () => {
+    expect(isTreeMismatch('tree-a', null)).to.be.true
+    expect(isTreeMismatch('tree-a', undefined)).to.be.true
+  })
+
+  it('is false for an unpinned tab, regardless of the current tree', () => {
+    expect(isTreeMismatch(null, 'tree-b')).to.be.false
+    expect(isTreeMismatch(undefined, undefined)).to.be.false
+  })
+})
+
+describe('Auth tree pinning', () => {
+  afterEach(() => {
+    localStorage.removeItem('access_token')
+    localStorage.removeItem('refresh_token')
+  })
+
+  it('pins from the token it hands out and keeps that pin', async () => {
+    localStorage.setItem('access_token', makeFakeJwt({tree: 'tree-a', exp}))
+    const auth = new Auth()
+
+    await auth.getValidAccessToken()
+
+    expect(auth.tabTreeId).toBe('tree-a')
+  })
+
+  it('throws once the shared token moves to another tree', async () => {
+    localStorage.setItem('access_token', makeFakeJwt({tree: 'tree-a', exp}))
+    const auth = new Auth()
+    await auth.getValidAccessToken()
+
+    localStorage.setItem('access_token', makeFakeJwt({tree: 'tree-b', exp}))
+
+    await expect(auth.getValidAccessToken()).rejects.toBeInstanceOf(
+      TreeMismatchError
+    )
+    expect(auth.tabTreeId).toBe('tree-a')
+  })
+
+  // Distinct from a failed refresh: the token is valid, it just no longer
+  // scopes the tab to the tree whose data is on screen.
+  it('throws when a valid token drops the tree claim on a pinned tab', async () => {
+    localStorage.setItem('access_token', makeFakeJwt({tree: 'tree-a', exp}))
+    const auth = new Auth()
+    await auth.getValidAccessToken()
+
+    localStorage.setItem('access_token', makeFakeJwt({exp}))
+
+    await expect(auth.getValidAccessToken()).rejects.toBeInstanceOf(
+      TreeMismatchError
+    )
+    expect(auth.tabTreeId).toBe('tree-a')
+  })
+
+  it('does not pin from a token without a tree claim', async () => {
+    localStorage.setItem('access_token', makeFakeJwt({exp}))
+    const auth = new Auth()
+
+    await auth.getValidAccessToken()
+
+    expect(auth.tabTreeId).toBe(null)
+  })
+
+  // A failed refresh must surface as the auth error it is, never as a tree
+  // change, and must not disturb an existing pin.
+  // Without any token there is no session to refresh (see 'Auth token
+  // refresh'), so the refresh fails here with a refresh token in place.
+  it('reports a failed refresh as an auth error, keeping the pin', async () => {
+    localStorage.setItem('access_token', makeFakeJwt({tree: 'tree-a', exp}))
+    localStorage.setItem('refresh_token', 'refresh-token')
+    const auth = new Auth()
+    await auth.getValidAccessToken()
+
+    localStorage.removeItem('access_token')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 500,
+        ok: false,
+        json: () => Promise.resolve({}),
+      })
+    )
+
+    const error = await auth.getValidAccessToken().catch(e => e)
+    vi.unstubAllGlobals()
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(TreeMismatchError)
+    expect(auth.tabTreeId).toBe('tree-a')
+  })
+
+  it('repins after unpinning', async () => {
+    localStorage.setItem('access_token', makeFakeJwt({tree: 'tree-a', exp}))
+    const auth = new Auth()
+    await auth.getValidAccessToken()
+
+    auth.unpinTree()
+    localStorage.setItem('access_token', makeFakeJwt({tree: 'tree-b', exp}))
+    await auth.getValidAccessToken()
+
+    expect(auth.tabTreeId).toBe('tree-b')
+  })
+})
+
+describe('tree mismatch aborts requests', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 200,
+        ok: true,
+        json: () => Promise.resolve({}),
+        headers: {get: () => null},
+      })
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const mismatchingAuth = () => ({
+    getValidAccessToken: vi.fn().mockRejectedValue(new TreeMismatchError()),
+  })
+
+  // Ordinary auth failures are swallowed so the backend can answer with a 401.
+  const failingAuth = () => ({
+    getValidAccessToken: vi
+      .fn()
+      .mockRejectedValue(new Error('No refresh token')),
+  })
+
+  it('aborts a write on a mismatch', async () => {
+    const result = await apiPutPostDelete(
+      mismatchingAuth(),
+      'POST',
+      '/api/people/',
+      {},
+      {}
+    )
+
+    expect(fetch).not.toHaveBeenCalled()
+    expect(result.error).to.be.a('string')
+  })
+
+  it('aborts a read on a mismatch', async () => {
+    const result = await apiGet(mismatchingAuth(), '/api/people/')
+
+    expect(fetch).not.toHaveBeenCalled()
+    expect(result.error).to.be.a('string')
+  })
+
+  it('still sends a write when auth merely fails', async () => {
+    await apiPutPostDelete(failingAuth(), 'POST', '/api/people/', {}, {})
+
+    expect(fetch).toHaveBeenCalled()
+  })
+
+  it('still sends a read when auth merely fails', async () => {
+    await apiGet(failingAuth(), '/api/people/')
+
+    expect(fetch).toHaveBeenCalled()
+  })
+})
+
+describe('apiPutPostDelete success statuses', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('treats 204 No Content as success with empty data', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 204,
+        statusText: 'No Content',
+        json: () => Promise.reject(new SyntaxError('Unexpected end of JSON')),
+        headers: {get: () => null},
+      })
+    )
+
+    const result = await apiPutPostDelete(
+      undefined,
+      'DELETE',
+      '/api/users/-/access-tokens/sync/tokens/1/',
+      undefined,
+      {dbChanged: false, skipAuth: true}
+    )
+
+    expect(result).not.to.have.property('error')
+    expect(result.data).to.deep.equal({})
+  })
+})
+
+describe('apiPutPostDelete upload progress', () => {
+  // An XMLHttpRequest that reports sending half the body, then the whole
+  // body, and answers with `status` and `body`.
+  const fakeXhr = (status, body) =>
+    class {
+      constructor() {
+        this.listeners = {}
+        this.upload = {
+          addEventListener: (name, fn) => {
+            this.uploadProgress = fn
+          },
+        }
+        this.headers = {}
+      }
+
+      open(method, url) {
+        Object.assign(this, {method, url})
+      }
+
+      setRequestHeader(name, value) {
+        this.headers[name] = value
+      }
+
+      addEventListener(name, fn) {
+        this.listeners[name] = fn
+      }
+
+      getResponseHeader() {
+        return null
+      }
+
+      send() {
+        this.uploadProgress({lengthComputable: true, loaded: 5, total: 10})
+        this.uploadProgress({lengthComputable: true, loaded: 10, total: 10})
+        Object.assign(this, {
+          status,
+          statusText: '',
+          responseText: JSON.stringify(body),
+        })
+        this.listeners.load()
+      }
+    }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('reports the progress and returns the response', async () => {
+    vi.stubGlobal('fetch', vi.fn())
+    vi.stubGlobal('XMLHttpRequest', fakeXhr(202, {task: {id: 't1'}}))
+    const onUploadProgress = vi.fn()
+
+    const result = await apiPutPostDelete(
+      undefined,
+      'POST',
+      '/api/importers/ged/file',
+      new Blob(['0 HEAD']),
+      {isJson: false, dbChanged: false, skipAuth: true, onUploadProgress}
+    )
+
+    expect(fetch).not.toHaveBeenCalled()
+    expect(onUploadProgress.mock.calls).toEqual([[0.5], [1]])
+    expect(result).toEqual({task: {id: 't1'}})
+  })
+
+  it('reports errors like fetch', async () => {
+    vi.stubGlobal('XMLHttpRequest', fakeXhr(413, {}))
+
+    const result = await apiPutPostDelete(
+      undefined,
+      'POST',
+      '/api/importers/ged/file',
+      new Blob(['0 HEAD']),
+      {
+        isJson: false,
+        dbChanged: false,
+        skipAuth: true,
+        onUploadProgress: () => {},
+      }
+    )
+
+    expect(result.error).toBe('Error 413')
+    expect(result.errorDetail.status).toBe(413)
   })
 })

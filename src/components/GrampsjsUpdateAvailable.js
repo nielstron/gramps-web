@@ -1,3 +1,7 @@
+// Reports a waiting service worker of a newer build with the
+// pwa-update-available event, which the app shows in its snackbar, and
+// activates it with applyUpdate(). Only the tab that accepted the update
+// reloads; a worker of the build already loaded is activated silently.
 export class GrampsjsUpdateAvailable extends HTMLElement {
   constructor() {
     super()
@@ -6,6 +10,8 @@ export class GrampsjsUpdateAvailable extends HTMLElement {
     this._refreshing = false
     this._connected = false
     this._check = 0
+    // whether the update is currently reported as available
+    this._available = false
     this._click = event => {
       if (
         event
@@ -66,6 +72,7 @@ export class GrampsjsUpdateAvailable extends HTMLElement {
       : undefined
     if (!this._connected || check !== this._check) return
     if (currentBuild && workerBuild === currentBuild) {
+      this._available = false
       this.setAttribute('hidden', '')
       // A normal browser reload already fetched this build's page. Finish the
       // matching worker update silently; no tab is forced to reload.
@@ -74,11 +81,18 @@ export class GrampsjsUpdateAvailable extends HTMLElement {
       }
     } else {
       this.removeAttribute('hidden')
+      if (!this._available) {
+        this._available = true
+        this.dispatchEvent(
+          new CustomEvent('pwa-update-available', {detail: true})
+        )
+      }
     }
   }
 
   async connectedCallback() {
     this._connected = true
+    this._available = false
     this.setAttribute('hidden', '')
     this.addEventListener('click', this._click)
     if (!('serviceWorker' in navigator)) return
@@ -105,8 +119,13 @@ export class GrampsjsUpdateAvailable extends HTMLElement {
     this._worker?.removeEventListener('statechange', this._stateChanged)
   }
 
-  async _postMessage(event) {
+  _postMessage(event) {
     event.preventDefault()
+    return this.applyUpdate()
+  }
+
+  // Activates the waiting worker; the page reloads once it has taken control
+  async applyUpdate() {
     const registration = await navigator.serviceWorker.getRegistration()
     this._accepted = true
     if (registration?.waiting) {

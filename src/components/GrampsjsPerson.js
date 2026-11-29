@@ -1,6 +1,8 @@
 import {html, css} from 'lit'
-import '@material/web/button/outlined-button'
-import '@material/web/iconbutton/outlined-icon-button'
+import '@material/web/button/filled-tonal-button.js'
+import '@material/web/iconbutton/filled-tonal-icon-button.js'
+import '@material/web/menu/menu.js'
+import '@material/web/menu/menu-item.js'
 import '@material/web/chips/chip-set'
 import '@material/web/chips/filter-chip'
 import {
@@ -14,7 +16,8 @@ import {
   mdiPlus,
 } from '@mdi/js'
 import {GrampsjsObject} from './GrampsjsObject.js'
-import {asteriskIcon, crossIcon} from '../icons.js'
+import {buttonColorStyles} from '../SharedStyles.js'
+import {getSymbols} from '../symbols.js'
 import './GrampsjsImg.js'
 import './GrampsjsEditGender.js'
 import './GrampsjsPersonRelationship.js'
@@ -22,7 +25,7 @@ import './GrampsjsFormExternalSearch.js'
 import './GrampsjsFormNewMedia.js'
 import '../views/GrampsjsViewMediaLightbox.js'
 import './GrampsjsTreeChartAddPerson.js'
-import {fireEvent, objectIconPath} from '../util.js'
+import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {formatDateString} from '../date.js'
 import {surnameWithBirthName} from '../name.js'
 import {DEFAULT_TREE_VIEW, getTreePath} from '../treeDefaults.js'
@@ -32,7 +35,17 @@ export class GrampsjsPerson extends GrampsjsObject {
   static get styles() {
     return [
       super.styles,
+      buttonColorStyles,
       css`
+        .profile-picture-actions {
+          position: relative;
+        }
+
+        .profile-picture-placeholder:focus-visible {
+          outline: 2px solid var(--mdc-theme-secondary);
+          outline-offset: 4px;
+        }
+
         span.event {
           display: inline-block;
         }
@@ -113,9 +126,9 @@ export class GrampsjsPerson extends GrampsjsObject {
           display: none;
         }
 
-        p.button-list.icon-only md-outlined-icon-button {
-          --md-outlined-icon-button-container-width: 48px;
-          --md-outlined-icon-button-container-height: 48px;
+        p.button-list.icon-only md-filled-tonal-icon-button {
+          --md-filled-tonal-icon-button-container-width: 48px;
+          --md-filled-tonal-icon-button-container-height: 48px;
         }
 
         :host([preview]) #picture {
@@ -230,6 +243,46 @@ export class GrampsjsPerson extends GrampsjsObject {
     }
 
     const label = this._('Add profile picture')
+    if (this.edit) {
+      // in edit mode, offer uploading new or linking existing media
+      return html`
+        <div class="profile-picture-actions">
+          <button
+            id="add-profile-picture"
+            class="profile-picture-placeholder"
+            type="button"
+            aria-label="${label}"
+            title="${label}"
+            aria-haspopup="menu"
+            @click="${this._openProfilePictureMenu}"
+          >
+            <grampsjs-icon
+              path="${mdiImagePlus}"
+              height="40"
+              color="var(--md-sys-color-on-surface-variant)"
+            ></grampsjs-icon>
+          </button>
+          <md-menu
+            id="profile-picture-menu"
+            anchor="add-profile-picture"
+            positioning="fixed"
+            @close-menu=${menuSelectionHandler(item =>
+              this._addProfilePicture(item.dataset.action)
+            )}
+          >
+            <md-menu-item data-action="upload">
+              <div slot="headline">${this._('Add a new media object')}</div>
+            </md-menu-item>
+            <md-menu-item data-action="link">
+              <div slot="headline">
+                ${this._('Select an existing media object')}
+              </div>
+            </md-menu-item>
+          </md-menu>
+        </div>
+      `
+    }
+
     if (
       this.appState?.permissions?.canAdd &&
       this.appState?.permissions?.canEdit
@@ -290,6 +343,21 @@ export class GrampsjsPerson extends GrampsjsObject {
           ],
         },
       })
+    }
+  }
+
+  _openProfilePictureMenu() {
+    const menu = this.renderRoot.querySelector('#profile-picture-menu')
+    menu.open = true
+  }
+
+  _addProfilePicture(action) {
+    if (!this.edit || this.preview) return
+    const gallery = this.renderRoot.querySelector('grampsjs-gallery')
+    if (action === 'upload') {
+      gallery?.openNewMedia()
+    } else if (action === 'link') {
+      gallery?.openMediaRef()
     }
   }
 
@@ -357,9 +425,10 @@ export class GrampsjsPerson extends GrampsjsObject {
     if (obj === undefined || Object.keys(obj).length === 0) {
       return ''
     }
+    const {birthSymbol} = getSymbols(this.appState.settings, s => this._(s))
     return html`
       <span class="event">
-        <i>${asteriskIcon}</i>
+        <span class="sym">${birthSymbol}</span>
         ${formatDateString(obj.date)} ${obj.place ? this._('in') : ''}
         ${obj.place_name || obj.place || ''}
       </span>
@@ -371,9 +440,10 @@ export class GrampsjsPerson extends GrampsjsObject {
     if (obj === undefined || Object.keys(obj).length === 0) {
       return ''
     }
+    const {deathSymbol} = getSymbols(this.appState.settings, s => this._(s))
     return html`
       <span class="event">
-        <i>${crossIcon}</i>
+        <span class="sym">${deathSymbol}</span>
         ${formatDateString(obj.date)} ${obj.place ? this._('in') : ''}
         ${obj.place_name || obj.place || ''}
       </span>
@@ -401,96 +471,8 @@ export class GrampsjsPerson extends GrampsjsObject {
     `
   }
 
-  _renderTreeBtn() {
-    return html`
-      <md-outlined-button @click="${this._handleTreeButtonClick}">
-        ${this._('Show in tree')}
-        <grampsjs-icon
-          path="${mdiFamilyTree}"
-          color="var(--mdc-theme-primary)"
-          slot="icon"
-        >
-        </grampsjs-icon>
-      </md-outlined-button>
-    `
-  }
-
-  _renderTimelineBtn() {
-    return html`
-      <md-outlined-button @click="${this._handleTimelineButtonClick}">
-        ${this._('Show on timeline')}
-        <grampsjs-icon
-          path="${mdiTimelineOutline}"
-          color="var(--mdc-theme-primary)"
-          slot="icon"
-        ></grampsjs-icon>
-      </md-outlined-button>
-    `
-  }
-
-  _renderAddFamilyMemberBtn() {
-    if (!this.appState?.permissions?.canAdd) return ''
-    return html`
-      <md-outlined-button @click="${this._handleAddFamilyMemberClick}">
-        ${this._('Add Family Member')}
-        <grampsjs-icon
-          path="${mdiAccountMultiplePlus}"
-          color="var(--mdc-theme-primary)"
-          slot="icon"
-        ></grampsjs-icon>
-      </md-outlined-button>
-    `
-  }
-
   _handleAddFamilyMemberClick() {
     this.renderRoot.querySelector('#add-family-member')?.open(this.data)
-  }
-
-  _renderMapBtn() {
-    return html`
-      <md-outlined-button @click="${this._handleMapButtonClick}">
-        ${this._('Open in map')}
-        <grampsjs-icon
-          path="${mdiMap}"
-          color="var(--mdc-theme-primary)"
-          slot="icon"
-        ></grampsjs-icon>
-      </md-outlined-button>
-    `
-  }
-
-  _renderExternalSearchBtn() {
-    return html`
-      <md-outlined-button @click="${this._handleExternalSearchClick}">
-        ${this._('External Search')}
-        <grampsjs-icon
-          path="${mdiSearchWeb}"
-          color="var(--mdc-theme-primary)"
-          slot="icon"
-        >
-        </grampsjs-icon>
-      </md-outlined-button>
-    `
-  }
-
-  _renderDnaBtn() {
-    if (!this.data?.person_ref_list?.filter(ref => ref.rel === 'DNA').length) {
-      // no DNA data
-      return ''
-    }
-    return html`
-      <md-outlined-button
-        @click="${this._handleDnaButtonClick}"
-        class="dna-btn"
-      >
-        ${this._('DNA matches')}
-        <grampsjs-icon
-          path="${mdiDna}"
-          color="var(--mdc-theme-primary)"
-          slot="icon"
-        ></grampsjs-icon>
-      </md-outlined-button>
-    `
   }
 
   _handleTreeButtonClick() {
@@ -544,21 +526,21 @@ export class GrampsjsPerson extends GrampsjsObject {
       <p class="button-list labeled">
         ${buttons.map(
           btn => html`
-            <md-outlined-button @click="${btn.handler}">
+            <md-filled-tonal-button @click="${btn.handler}">
               ${this._(btn.label)}
               <grampsjs-icon
                 path="${btn.path}"
-                color="var(--mdc-theme-primary)"
+                color="currentColor"
                 slot="icon"
               ></grampsjs-icon>
-            </md-outlined-button>
+            </md-filled-tonal-button>
           `
         )}
       </p>
       <p class="button-list icon-only">
         ${buttons.map(
           btn => html`
-            <md-outlined-icon-button
+            <md-filled-tonal-icon-button
               @click="${btn.handler}"
               aria-label="${this._(btn.label)}"
               title="${this._(btn.label)}"
@@ -567,7 +549,7 @@ export class GrampsjsPerson extends GrampsjsObject {
                 path="${btn.path}"
                 color="var(--mdc-theme-primary)"
               ></grampsjs-icon>
-            </md-outlined-icon-button>
+            </md-filled-tonal-icon-button>
           `
         )}
       </p>
@@ -787,6 +769,7 @@ export class GrampsjsPerson extends GrampsjsObject {
           .data=${this.data?.extended?.events}
           .profile=${this.data?.profile?.events}
           .eventRef=${this.data?.event_ref_list}
+          ownerHandle="${this.data?.handle || ''}"
         ></grampsjs-events>
       `
     }
