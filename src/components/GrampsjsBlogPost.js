@@ -8,9 +8,17 @@ import {sharedStyles} from '../SharedStyles.js'
 import '@material/web/button/outlined-button.js'
 
 import './GrampsjsNoteContent.js'
-import './GrampsjsTimedelta.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fetchInlineMedia} from '../inlineImages.js'
+import {formatBlogPostDate} from '../blog.js'
+
+// The date of a post: its date attribute, else the first publication date
+// the server stores, else its last change
+const postDate = (source, lang) =>
+  formatBlogPostDate(
+    {...source, change: blogPublicationTimestamp(source) ?? source.change},
+    lang
+  )
 
 export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -62,10 +70,6 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
           --grampsjs-note-line-height: 1.7em;
           --grampsjs-note-font-size: 18px;
           --grampsjs-note-font-family: 'EB Garamond x';
-        }
-
-        #btn-details {
-          margin-top: 2em;
         }
 
         @media (min-width: 768px) {
@@ -122,13 +126,7 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
             .source=${this.source}
             .appState=${this.appState}
           ></grampsjs-blog-author>
-          ~
-          ${this.appState.i18n.lang && blogPublicationTimestamp(this.source)
-            ? html`<grampsjs-timedelta
-                timestamp="${blogPublicationTimestamp(this.source)}"
-                locale="${this.appState.i18n.lang}"
-              ></grampsjs-timedelta>`
-            : ''}
+          ~ ${postDate(this.source, this.appState.i18n.lang)}
         </h3>
         <grampsjs-blog-cover
           .source=${this.source}

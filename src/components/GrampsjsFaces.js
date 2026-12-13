@@ -3,12 +3,7 @@ import '@material/web/progress/circular-progress.js'
 
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import './GrampsjsRect.js'
-import {
-  apiVersionAtLeast,
-  fireEvent,
-  normalizeRect,
-  rectOverlap,
-} from '../util.js'
+import {fireEvent, normalizeRect, rectOverlap} from '../util.js'
 
 // Faces detected in an image, as suggested regions. Meant to be placed inside
 // the grampsjs-rect-container that holds the image. While detecting, a status
@@ -115,29 +110,11 @@ export class GrampsjsFaces extends GrampsjsConnectedComponent {
     fireEvent(this, 'rect:selected', face)
   }
 
-  // Gramps Web API 3.24 and newer return head-sized rectangles, older
-  // versions tight face rectangles that are grown here
   _getFaces() {
     if (!this._data.data) {
       return []
     }
-    if (apiVersionAtLeast(this.appState?.dbInfo, 3, 24)) {
-      return this._data.data.map(normalizeRect).filter(rect => rect !== null)
-    }
-    return this._data.data
-      .map(rect => {
-        const [left, top, right, bottom] = rect
-        const width = right - left
-        const height = bottom - top
-        return [
-          Math.round(left - 0.15 * width),
-          Math.round(top - 0.37 * height),
-          Math.round(right + 0.15 * width),
-          Math.round(bottom + 0.37 * height),
-        ]
-      })
-      .map(normalizeRect)
-      .filter(rect => rect !== null)
+    return this._data.data.map(normalizeRect).filter(rect => rect !== null)
   }
 
   static get properties() {

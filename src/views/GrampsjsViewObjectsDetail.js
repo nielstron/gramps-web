@@ -42,7 +42,8 @@ export class GrampsjsViewObjectsDetail extends GrampsjsView {
       return this.renderLoading()
     }
     if (this._data.length === 0) {
-      return html`${showCreateActions ? this.renderEdit() : ''}`
+      return html`${showCreateActions ? this.renderEdit() : ''}
+      ${this.dialogContent}`
     }
     return html`
       ${showCreateActions ? this.renderEdit() : ''} ${this.renderElements()}

@@ -3,8 +3,8 @@ import {mdiLock, mdiLockOutline} from '@mdi/js'
 
 import {tagColorToCss} from './color.js'
 import {appUrl} from './appUrl.js'
+import {familyProfileName, personName} from './personName.js'
 import {
-  familyTitleFromProfile,
   eventTitleFromProfile,
   citationTitleFromProfile,
   getName,
@@ -29,8 +29,7 @@ export function showObject(type, obj, strings) {
           color="currentColor"
         ></grampsjs-icon>
         <grampsjs-object-link object-type="person" gramps-id="${obj.gramps_id}"
-          >${obj?.profile?.name_given || html`&hellip;`}
-          ${obj?.profile?.name_surname || html`&hellip;`}
+          >${personName(obj)}
         </grampsjs-object-link>
       `
     case 'family':
@@ -41,7 +40,7 @@ export function showObject(type, obj, strings) {
           color="currentColor"
         ></grampsjs-icon>
         <grampsjs-object-link object-type="family" gramps-id="${obj.gramps_id}"
-          >${familyTitleFromProfile(obj.profile || {}) || type}
+          >${familyProfileName(obj.profile) || type}
         </grampsjs-object-link>
       `
     case 'event':
@@ -153,14 +152,13 @@ function _getMediaRect(obj) {
   return []
 }
 
+// The checksum of a media object's own thumbnail. The picture of another
+// object, such as a person, goes without one: the person avatars in lists and
+// the charts rarely know it, and the same picture would be cached twice, once
+// with and once without the checksum.
 function _getMediaChecksum(obj) {
   if (obj.object_type === 'media') {
     return obj.object.checksum || ''
-  }
-  if (obj.object?.media_list?.length) {
-    const ref = obj.object.media_list[0].ref
-    const mediaObj = obj.object.extended?.media?.find(m => m.handle === ref)
-    return mediaObj?.checksum || ''
   }
   return ''
 }

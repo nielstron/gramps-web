@@ -35,6 +35,13 @@ import {
 } from '../charUtils.js'
 import {parseHtmlToStyledText} from './styledTextPaste.js'
 import {HIGHLIGHT_COLOR, matchInputRule} from './styledTextInputRules.js'
+import {
+  listBullets,
+  listEnter,
+  listIndentEdits,
+  mapPosition,
+} from './styledTextLists.js'
+import {listStyles} from './noteLists.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
   saveDraft,
@@ -45,6 +52,7 @@ import {
 } from '../api.js'
 import {
   IMAGE_PLACEHOLDER,
+  inlineImageHandles,
   mediaHandleFromLink,
   mediaLink,
 } from '../inlineImages.js'
@@ -115,6 +123,12 @@ function _applyTag(str, tag) {
     if (!value) return str
     return `<a href="${_escapeHtml(value)}">${str}</a>`
   }
+  // not a StyledText tag: the bullet of a list marker, see _getHtml
+  if (name === 'list-marker') {
+    return `<span class="list-marker" data-bullet="${_escapeHtml(
+      value
+    )}">${str}</span>`
+  }
   const eName = _escapeHtml(String(name ?? ''))
   const eValue = _escapeHtml(String(value ?? ''))
   return `[${eName} ${eValue}]${str}[/${eName}]`
@@ -136,15 +150,27 @@ function isBooleanTag(tagName) {
   return false
 }
 
+// The thumbnail of an inline image, as in GrampsjsNoteContent, so that both
+// share the cached file
+function _inlineImageUrl(handle, checksum) {
+  return getThumbnailUrl(handle, 1000, false, checksum || null)
+}
+
 // An image placeholder covered by a media link renders as the image. The
 // placeholder stays in the DOM so that character offsets match data.string.
-function _inlineImageHtml(str, tags) {
+// The thumbnail URL includes the media checksum, so an image whose checksum
+// (handle to checksum in `checksums`) is not known yet has no source.
+function _inlineImageHtml(str, tags, checksums) {
   if (str !== IMAGE_PLACEHOLDER) return null
   const link = tags.find(([name]) => name === 'link')
   const handle = mediaHandleFromLink(link?.[1])
   if (!handle) return null
-  const src = _escapeHtml(getThumbnailUrl(handle, 600))
-  return `<span class="inline-image" contenteditable="false"><img src="${src}" alt="">${IMAGE_PLACEHOLDER}</span>`
+  const src = checksums.has(handle)
+    ? ` src="${_escapeHtml(_inlineImageUrl(handle, checksums.get(handle)))}"`
+    : ''
+  return `<span class="inline-image" contenteditable="false"><img data-handle="${_escapeHtml(
+    handle
+  )}" alt=""${src}>${IMAGE_PLACEHOLDER}</span>`
 }
 
 // An inline image whose thumbnail fails to load shows a file icon. The
@@ -164,8 +190,8 @@ const inlineImageErrorListener = {
   capture: true,
 }
 
-function _applyTags(str, tags) {
-  const image = _inlineImageHtml(str, tags)
+function _applyTags(str, tags, checksums) {
+  const image = _inlineImageHtml(str, tags, checksums)
   if (image !== null) return image
   // Escape the raw text slice first so that any '<', '>', '&', '"' in
   // data.string are never interpreted as HTML markup when assigned to innerHTML.
@@ -251,6 +277,7 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
       sharedStyles,
       iconButtonColorStyles,
       buttonColorStyles,
+      listStyles,
       css`
         .note {
           font-family: var(
@@ -355,12 +382,18 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
 
   static get properties() {
     return {
+      // The text as last saved, not the text being edited: a draft records
+      // it as its base, so that a draft of an older text is not restored,
+      // and discarding a draft returns to it. Hosts must not pass the edited
+      // text back in while the user types.
       initialData: {type: Object},
       allowImages: {type: Boolean},
+      // the form containing the editor saves its text, so the editor ignores
+      // the save button of edit mode
+      savedByForm: {type: Boolean},
       data: {type: Object},
       cursorPosition: {type: Array},
       _dialogContent: {type: String},
-      _html: {type: String},
       _showDraftBanner: {type: Boolean},
       _draftTimestamp: {type: Number},
       _canUndo: {type: Boolean},
@@ -373,10 +406,16 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     this.initialData = {_class: 'StyledText', string: '', tags: []}
     this.data = {_class: 'StyledText', string: '', tags: []}
     this.allowImages = false
+    this.savedByForm = false
     this.cursorPosition = [0]
     this._imagePosition = null
     this._dialogContent = null
+    // the HTML of the text, made from data before each render
     this._html = ''
+    // checksums of the media of inline images by handle, '' when the media
+    // object cannot be fetched
+    this._checksums = new Map()
+    this._checksumRequests = new Set()
     this._showDraftBanner = false
     this._draftTimestamp = 0
     this._canUndo = false
@@ -666,6 +705,24 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
       e.stopPropagation()
       return
     }
+    // Tab outside lists keeps moving the focus
+    if (
+      e.key === 'Tab' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.isComposing
+    ) {
+      const selection = this._selectionPositions()
+      const edits =
+        selection && listIndentEdits(this.data.string, ...selection, e.shiftKey)
+      if (edits) {
+        e.preventDefault()
+        e.stopPropagation()
+        this._indentList(edits, selection)
+        return
+      }
+    }
     if (e.ctrlKey || e.metaKey) {
       let handled = false
       switch (e.key.toLowerCase()) {
@@ -758,7 +815,13 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     ) {
       const [range] = e.getTargetRanges()
       const cpStart = this._charPos(range.startContainer, range.startOffset)
-      if (e.inputType === 'insertText') {
+      const listEdit =
+        e.inputType === 'insertParagraph' && range.collapsed
+          ? listEnter(this.data.string, cpStart)
+          : null
+      if (listEdit) {
+        this._continueList(listEdit, cpStart)
+      } else if (e.inputType === 'insertText') {
         if (range.startOffset !== range.endOffset) {
           this._deleteText(
             cpStart,
@@ -891,6 +954,55 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     if (query !== undefined) this._handleLink(range, query)
   }
 
+  // The code-point positions of the start and end of the selection, or null
+  _selectionPositions() {
+    const range = this._getSelectionRange()
+    if (!range) return null
+    return [
+      this._charPos(range.startContainer, range.startOffset),
+      this._charPos(range.endContainer, range.endOffset),
+    ]
+  }
+
+  // Apply `edit` from listEnter for Enter at `cursor`: the next list item or
+  // the end of the list
+  _continueList(edit, cursor) {
+    this._applyEdits([edit])
+    if (edit.text === '') {
+      this.cursorPosition = [edit.range[0]]
+      return
+    }
+    // a URL at the end of the item is completed by the newline
+    this._applyInputRule(cursor + 1)
+    this.cursorPosition = [cursor + charLength(edit.text)]
+  }
+
+  // Apply `edits` from listIndentEdits for the selection from start to end
+  _indentList(edits, [start, end]) {
+    if (edits.length === 0) return
+    this._applyEdits(edits)
+    this.cursorPosition = (start === end ? [start] : [start, end]).map(pos =>
+      mapPosition(edits, pos)
+    )
+    this.handleChange()
+  }
+
+  // Replace the ranges of `edits` (ascending, non-overlapping) by their
+  // texts, as one undo step. Tags ending at an edit do not grow over it.
+  _applyEdits(edits) {
+    this._pushUndo()
+    const suppressUndo = this._suppressUndo
+    this._suppressUndo = true
+    ;[...edits].reverse().forEach(({range: [start, end], text}) => {
+      this._deleteText(start, end)
+      if (text) {
+        this._tagBoundary = start
+        this._insertText(text, start)
+      }
+    })
+    this._suppressUndo = suppressUndo
+  }
+
   _handleLink(pos, query = charSlice(this.data.string, pos[0], pos[1])) {
     this._dialogContent = {pos, selectedText: query}
     this._openDialog()
@@ -918,8 +1030,12 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
 
   _handleImageSelected(e) {
     e.stopPropagation()
-    const handle = e.detail.objects[0]?.handle
+    const [obj] = e.detail.objects
+    const handle = obj?.handle
     if (!handle || !this._imagePosition) return
+    if (obj.object?.checksum !== undefined) {
+      this._checksums.set(handle, obj.object.checksum)
+    }
     const [start, stop] = this._imagePosition
     this._imagePosition = null
     this._pushUndo()
@@ -1402,10 +1518,44 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  updated(changed) {
+  willUpdate(changed) {
     if (changed.has('data')) {
       this._html = this._getHtml()
+      this._fetchChecksums()
     }
+  }
+
+  // Fetch the checksums of inline images not known yet
+  _fetchChecksums() {
+    for (const handle of inlineImageHandles(this.data)) {
+      if (!this._checksums.has(handle) && !this._checksumRequests.has(handle)) {
+        this._fetchChecksum(handle)
+      }
+    }
+  }
+
+  async _fetchChecksum(handle) {
+    this._checksumRequests.add(handle)
+    const res = await this.appState.apiGet(`/api/media/${handle}`)
+    this._checksumRequests.delete(handle)
+    this._setChecksum(handle, res?.data?.checksum ?? '')
+  }
+
+  // Shows the images of the media with `handle`. They get their source in
+  // place, as a render would move the cursor; _html matches them for the
+  // next render.
+  _setChecksum(handle, checksum) {
+    this._checksums.set(handle, checksum)
+    this._html = this._getHtml()
+    const src = _inlineImageUrl(handle, checksum)
+    for (const img of this.renderRoot.querySelectorAll('.inline-image img')) {
+      if (img.dataset.handle === handle && !img.hasAttribute('src')) {
+        img.setAttribute('src', src)
+      }
+    }
+  }
+
+  updated() {
     this._markSelectedImages()
     // set selection
     const div = this.shadowRoot.querySelector('div.note')
@@ -1493,15 +1643,29 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     return tagsNew
   }
 
+  // The list markers with bullets take part as tags, so that their bullets
+  // cover the marker characters with any formatting
   _getHtml() {
     let str = ''
-    const tags = this._getTagArray()
+    const bullets = listBullets(this.data.string).flatMap(({pos, bullet}) => [
+      [pos, 'start', 'list-marker', bullet],
+      [pos + 1, 'end', 'list-marker', bullet],
+    ])
+    const tags = [...this._getTagArray(), ...bullets].sort(
+      (a, b) => a[0] - b[0]
+    )
     let activeTags = []
     let i = 0
     tags.forEach(tag => {
       const [j, t, name, value] = tag
       str = `${str}${
-        j > i ? _applyTags(charSlice(this.data.string, i, j), activeTags) : ''
+        j > i
+          ? _applyTags(
+              charSlice(this.data.string, i, j),
+              activeTags,
+              this._checksums
+            )
+          : ''
       }`
       if (t === 'start') {
         activeTags.push([name, value])
@@ -1510,12 +1674,19 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
       }
       i = j
     })
-    str = `${str}${_applyTags(charSlice(this.data.string, i), activeTags)}`
+    str = `${str}${_applyTags(
+      charSlice(this.data.string, i),
+      activeTags,
+      this._checksums
+    )}`
     // Add zero-width space at the end to make trailing newlines visible
     return `${str}\u200B`
   }
 
   _handleSaveButton() {
+    if (this.savedByForm) {
+      return
+    }
     // Cancel any pending draft save
     if (this._draftSaveTimer) {
       clearTimeout(this._draftSaveTimer)

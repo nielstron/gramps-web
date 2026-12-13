@@ -58,6 +58,7 @@ import {renderIconSvg, ringsIconPath} from './icons.js'
 import './components/GrampsjsIcon.js'
 import {frontendLanguages} from './strings.js'
 import {getSymbols} from './symbols.js'
+import {familyProfileName, personName, personProfileName} from './personName.js'
 
 import {formatDateString} from './date.js'
 dayjs.extend(relativeTime)
@@ -187,8 +188,6 @@ export function eventTitleFromProfile(eventProfile, date = true) {
 
 export function getName(obj, type) {
   switch (type) {
-    case 'person':
-      return obj?.primary_name?.first_name
     case 'event':
       return obj.type
     case 'family':
@@ -503,9 +502,9 @@ function noteTypeString(note) {
 export function objectDescription(type, obj, strings) {
   switch (type) {
     case 'person':
-      return personDisplayName(obj)
+      return personName(obj)
     case 'family':
-      return html`${familyTitleFromProfile(obj.profile || {}) ||
+      return html`${familyProfileName(obj.profile) ||
       translate(strings, 'Family')}`
     case 'event':
       return html`${eventTitleFromProfile(obj.profile || {}, false) ||
@@ -640,11 +639,11 @@ export function debounce(func, wait) {
 export function getNameFromProfile(obj, type) {
   switch (type) {
     case 'person':
-      return personTitleFromProfile(obj)
+      return personProfileName(obj)
     case 'event':
       return eventTitleFromProfile(obj)
     case 'family':
-      return familyTitleFromProfile(obj)
+      return familyProfileName(obj)
     case 'place':
       return obj.name || ''
     case 'source':
@@ -729,56 +728,6 @@ export function getBrowserLanguage() {
     return browserLang.split('_')[0]
   }
   return null
-}
-
-// return translated date span
-export function dateSpanLocal(date1, date2, lang) {
-  const localStrings = {
-    ar: 'بين 1111 و 2222',
-    bg: 'между 1111 и 2222',
-    ca: 'entre 1111 i 2222',
-    cs: 'mezi 1111 a 2222',
-    da: 'mellem 1111 og 2222',
-    de: 'zwischen 1111 und 2222',
-    el: 'μεταξύ 1111 και 2222',
-    en: 'between 1111 and 2222',
-    en_GB: 'between 1111 and 2222',
-    es: 'entre 1111 y 2222',
-    fi: '1111 ja 2222 välillä',
-    fr: 'entre 1111 et 2222',
-    hr: 'između 1111 i 2222',
-    hu: '1111 és 2222 között',
-    is: 'milli 1111 og 2222',
-    it: 'tra 1111 e 2222',
-    ja: '1111と2222の間',
-    lt: 'tarp 1111 ir 2222',
-    nb: 'mellom 1111 og 2222',
-    nl: 'tussen 1111 en 2222',
-    nn: 'mellom 1111 og 2222',
-    pl: 'między 1111 a 2222',
-    pt_BR: 'entre 1111 e 2222',
-    pt_PT: 'entre 1111 e 2222',
-    ru: 'между 1111 и 2222',
-    sk: 'medzi 1111 a 2222',
-    sl: 'med 1111 in 2222',
-    sr: 'између 1111 и 2222',
-    sv: 'mellan 1111 och 2222',
-    uk: 'між 1111 та 2222',
-    zh_CN: ' 介于 1111 与 2222 之间',
-    zh_HK: ' 介于 1111 与 2222 之间',
-    zh_TW: ' 介于 1111 与 2222 之间',
-  }
-  let str = localStrings[lang]
-  if (!str) {
-    const candidates = Object.keys(localStrings).filter(key =>
-      key.startsWith(lang)
-    )
-    if (candidates.length === 0) {
-      return null
-    }
-    str = localStrings[candidates[0]]
-  }
-  return str.replace('1111', date1).replace('2222', date2)
 }
 
 export const personFilter = {
@@ -1349,6 +1298,36 @@ export function formatRateLimit(limits, lang = 'en') {
         )}/${formatRateLimitWindow(l.window_seconds, locale)}`
     )
     .join(', ')
+}
+
+// The Intl locale for a Gramps language code such as "pt_PT".
+export function intlLocale(lang) {
+  const locale = (lang || 'en').replace('_', '-')
+  try {
+    Intl.getCanonicalLocales(locale)
+  } catch {
+    return 'en'
+  }
+  return locale
+}
+
+const RTL_LANGUAGES = new Set([
+  'ar',
+  'ckb',
+  'dv',
+  'fa',
+  'he',
+  'ps',
+  'sd',
+  'ug',
+  'ur',
+  'yi',
+])
+
+// Text direction of a language code such as "he" or "pt_BR"
+export function textDirection(lang) {
+  const base = (lang || '').split(/[-_]/)[0].toLowerCase()
+  return RTL_LANGUAGES.has(base) ? 'rtl' : 'ltr'
 }
 
 // Formats a number of bytes with a decimal prefix, e.g. "1.5 MB".

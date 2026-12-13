@@ -36,12 +36,8 @@ import './GrampsjsObjectToc.js'
 import './GrampsjsObjectRevisions.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
-import {
-  familyTitleFromProfile,
-  fireEvent,
-  endpointToObjectClass,
-  apiVersionAtLeast,
-} from '../util.js'
+import {fireEvent, endpointToObjectClass} from '../util.js'
+import {familyProfileName} from '../personName.js'
 import {getMediaUrl} from '../api.js'
 import {appUrl} from '../appUrl.js'
 
@@ -883,7 +879,7 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
         return html`<grampsjs-children
           .appState="${this.appState}"
           .familyHandle=${this.data.handle}
-          .familyLabel=${familyTitleFromProfile(this.data.profile || {}) ||
+          .familyLabel=${familyProfileName(this.data.profile) ||
           this.data.gramps_id}
           .data=${this.data?.child_ref_list}
           .profile=${this.data?.profile?.children}
@@ -912,7 +908,10 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
           .appState="${this.appState}"
           .media=${this.data?.extended?.media}
           .mediaRef=${this.data?.media_list}
-          ?profilePicture=${this._objectEndpoint === 'people'}
+          firstTileLabel=${this._objectEndpoint === 'people'
+            ? this._('Profile picture')
+            : ''}
+          linkedTo="${this._objectEndpoint}"
           ?edit="${this.edit}"
         ></grampsjs-gallery>`
       case 'metadata':
@@ -1017,13 +1016,8 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
     this._revisionCount = event.detail.count
   }
 
-  // The object-scoped change history endpoint requires API version 3.22
   _showRevisions() {
-    return (
-      this.appState.permissions.canViewPrivate &&
-      !this.preview &&
-      apiVersionAtLeast(this.appState.dbInfo, 3, 22)
-    )
+    return this.appState.permissions.canViewPrivate && !this.preview
   }
 
   _handleCancelDialog() {

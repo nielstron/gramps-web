@@ -9,19 +9,27 @@ import './GrampsjsFormSelectType.js'
 import './GrampsjsFormSelectObjectList.js'
 import './GrampsjsFormString.js'
 import {GrampsjsObjectForm} from './GrampsjsObjectForm.js'
+import {participantIntroStyles, renderRowIntro} from './participantRow.js'
 
 export class GrampsjsFormChildRef extends GrampsjsObjectForm {
+  static get styles() {
+    return [...super.styles, ...participantIntroStyles]
+  }
+
   static get properties() {
     return {
       // hide the switch for the privacy of the reference, where picking a
       // person would make it read as the person's privacy
       noPrivate: {type: Boolean},
+      // content of the child row for an existing reference
+      summary: {type: Object},
     }
   }
 
   constructor() {
     super()
     this.noPrivate = false
+    this.summary = ''
   }
 
   // the form edits an existing reference if the data it was opened with
@@ -37,6 +45,14 @@ export class GrampsjsFormChildRef extends GrampsjsObjectForm {
 
   renderForm() {
     return html`
+      ${this.#isExistingRef
+        ? renderRowIntro(
+            this._(
+              'The information below applies to this child in this family.'
+            ),
+            this.summary
+          )
+        : ''}
       ${this.#isExistingRef
         ? ''
         : html`
@@ -55,12 +71,9 @@ export class GrampsjsFormChildRef extends GrampsjsObjectForm {
         id="child-frel"
         heading="${this._('Relationship to _Father:').replace(':', '')}"
         .appState="${this.appState}"
-        ?loadingTypes=${this.loadingTypes}
         typeName="child_reference_types"
         defaultValue="Birth"
         .value="${this.data.frel || ''}"
-        .types="${this.types}"
-        .typesLocale="${this.typesLocale}"
       >
       </grampsjs-form-select-type>
       <grampsjs-form-select-type
@@ -68,14 +81,12 @@ export class GrampsjsFormChildRef extends GrampsjsObjectForm {
         id="child-mrel"
         heading="${this._('Relationship to _Mother:').replace(':', '')}"
         .appState="${this.appState}"
-        ?loadingTypes=${this.loadingTypes}
         typeName="child_reference_types"
         defaultValue="Birth"
         .value="${this.data.mrel || ''}"
-        .types="${this.types}"
-        .typesLocale="${this.typesLocale}"
       >
       </grampsjs-form-select-type>
+      ${this.#isExistingRef ? this.renderRefCitationsAndNotes() : ''}
       ${this.noPrivate ? '' : this.renderPrivate()}
     `
   }

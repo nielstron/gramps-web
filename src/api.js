@@ -253,6 +253,10 @@ export const TREE_CONFIG_PRIMARY_COLOR = 'frontend.primaryColor'
 export const TREE_CONFIG_SECONDARY_COLOR = 'frontend.secondaryColor'
 export const TREE_CONFIG_HOME_PAGE_NOTE = 'frontend.homePageNote'
 export const TREE_CONFIG_HOME_PAGE_IMAGE = 'frontend.homePageImage'
+// the plugins installed in the tree, [{mirror, id, sha, sha256, key, ...}]
+export const TREE_CONFIG_PLUGINS = 'frontend.plugins'
+// the plugin views shown in the main menu, ['<key>/<view>']
+export const TREE_CONFIG_PLUGIN_MENU = 'frontend.pluginMenu'
 
 export function getTreeConfig() {
   try {
@@ -569,10 +573,13 @@ export function cleanOldDrafts() {
   }
 }
 
-export async function apiResetPassword(username) {
+// The e-mail is in the language `locale`, with API 3.27.0 or newer; older
+// versions ignore it.
+export async function apiResetPassword(username, locale = '') {
   try {
+    const query = locale ? `?${new URLSearchParams({locale})}` : ''
     const resp = await fetch(
-      `${__APIHOST__}/api/users/${username}/password/reset/trigger/`,
+      `${__APIHOST__}/api/users/${username}/password/reset/trigger/${query}`,
       {
         method: 'POST',
         headers: {
@@ -711,28 +718,48 @@ export async function apiGetOIDCLogoutUrl(
   }
 }
 
+// The registration endpoint accepts one request per second
+export const REGISTER_RETRY_DELAY_MS = 1100
+
+async function postRegistration(username, payload) {
+  const resp = await fetch(`${__APIHOST__}/api/users/${username}/register/`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  })
+  let resJson
+  try {
+    resJson = await resp.json()
+  } catch (error) {
+    resJson = {}
+  }
+  return {resp, resJson}
+}
+
+// The confirmation e-mail is in the language `locale`. API versions before
+// 3.27.0 refuse the field, so the registration is then sent again without it.
 export async function apiRegisterUser(
   username,
   password,
   email,
   fullname,
-  tree
+  tree,
+  locale = ''
 ) {
   try {
     let payload = {password, email, full_name: fullname}
     payload = tree ? {...payload, tree} : payload
-    const resp = await fetch(`${__APIHOST__}/api/users/${username}/register/`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    })
-    let resJson
-    try {
-      resJson = await resp.json()
-    } catch (error) {
-      resJson = {}
+    let {resp, resJson} = await postRegistration(
+      username,
+      locale ? {...payload, locale} : payload
+    )
+    if (resp.status === 422 && resJson?.error?.messages?.json?.locale) {
+      await new Promise(resolve => {
+        setTimeout(resolve, REGISTER_RETRY_DELAY_MS)
+      })
+      ;({resp, resJson} = await postRegistration(username, payload))
     }
     if (resp.status === 409) {
       throw new Error('Username or e-mail already taken.')
@@ -1310,6 +1337,7 @@ export function sendWithUploadProgress(
         status: xhr.status,
         statusText: xhr.statusText,
         json: async () => JSON.parse(xhr.responseText),
+        text: async () => xhr.responseText,
         headers: {get: name => xhr.getResponseHeader(name)},
       })
     )
@@ -1329,16 +1357,18 @@ export async function apiPutPostDelete(
   payload,
   {
     isJson = true,
+    acceptTextResult = false,
     dbChanged = true,
     requireFresh = false,
     skipAuth = false,
     onUploadProgress = null,
+    headers: extraHeaders = {},
   } = {}
 ) {
   let resJson
   let status
   try {
-    const headers = {}
+    const headers = {...extraHeaders}
     if (!skipAuth) {
       try {
         const accessToken = await auth.getValidAccessToken()
@@ -1364,7 +1394,11 @@ export async function apiPutPostDelete(
       ? await sendWithUploadProgress(url, request, onUploadProgress)
       : await fetch(url, request)
     try {
-      resJson = await resp.json()
+      const readAsText =
+        acceptTextResult &&
+        (resp.status === 200 || resp.status === 201) &&
+        resp.headers.get('Content-Type')?.startsWith('text/')
+      resJson = readAsText ? await resp.text() : await resp.json()
     } catch (error) {
       resJson = {}
     }

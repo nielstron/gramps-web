@@ -33,16 +33,20 @@ import {
   mdiMapMarkerMinus,
   mdiTextBoxMinus,
   mdiTimelineQuestionOutline,
+  mdiClose,
 } from '@mdi/js'
+
+import '@material/web/iconbutton/icon-button.js'
 
 import '../components/GrampsjsPagination.js'
 import '../components/GrampsjsIcon.js'
+import '../components/GrampsjsHistoryUserSelect.js'
 
 import {GrampsjsView} from './GrampsjsView.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import {appUrl} from '../appUrl.js'
 import {transactionHistoryUrl} from '../history.js'
-import {debounce} from '../util.js'
+import {apiVersionAtLeast, debounce} from '../util.js'
 
 const objectClasses = {
   Person: 'People',
@@ -110,6 +114,17 @@ export function groupByDay(transactions) {
   return groups
 }
 
+// The Unix timestamp of the local midnight that ends the day of a date
+// field value (YYYY-MM-DD), or null for an empty or malformed value
+export function endOfDay(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')
+  if (!match) {
+    return null
+  }
+  const [year, month, day] = match.slice(1).map(Number)
+  return new Date(year, month - 1, day + 1).getTime() / 1000
+}
+
 // Counts the changes of a transaction per object class and change type,
 // keyed like `changeIcons`
 export function countChanges(changes) {
@@ -142,8 +157,8 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
           margin: 16px 0 4px 0;
         }
 
-        h3.day:first-child {
-          margin-top: 0;
+        p.none {
+          color: var(--grampsjs-body-font-color-60);
         }
 
         md-list {
@@ -216,6 +231,8 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
       _objectClass: {type: String},
       _transType: {type: String},
       embedded: {type: Boolean, reflect: true},
+      _date: {type: String},
+      _user: {type: String},
     }
   }
 
@@ -233,6 +250,8 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
     this._transType = ''
     this.embedded = false
     this._debouncedApplyFilters = debounce(() => this._applyFilters(), 400)
+    this._date = ''
+    this._user = ''
   }
 
   render() {
@@ -279,18 +298,45 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
             >${this._('Delete')}</md-select-option
           >
         </md-outlined-select>
+        <md-outlined-text-field
+          type="date"
+          label="${this._('Until')}"
+          .value="${this._date}"
+          @change="${this._handleDateChange}"
+        >
+          ${this._date
+            ? html`<md-icon-button
+                slot="trailing-icon"
+                aria-label="${this._('Clear')}"
+                @click="${this._handleDateClear}"
+              >
+                <grampsjs-icon
+                  path="${mdiClose}"
+                  color="var(--grampsjs-body-font-color-50)"
+                ></grampsjs-icon>
+              </md-icon-button>`
+            : ''}
+        </md-outlined-text-field>
+        ${apiVersionAtLeast(this.appState?.dbInfo, 3, 27)
+          ? html`<grampsjs-history-user-select
+              .appState="${this.appState}"
+              .value="${this._user}"
+              @history-user:changed="${this._handleUserChange}"
+            ></grampsjs-history-user-select>`
+          : ''}
       </div>
 
       ${this._totalCount === 0
-        ? html`<p>${this._('None')}.</p>`
-        : groupByDay(this._data).map(
-            group => html`
-              <h3 class="day">${this._formatDay(group.date)}</h3>
-              <md-list>
-                ${group.transactions.map(txn => this._renderTransaction(txn))}
-              </md-list>
-            `
-          )}
+        ? html`<p class="none">${this._('None')}</p>`
+        : ''}
+      ${groupByDay(this._data).map(
+        group => html`
+          <h3 class="day">${this._formatDay(group.date)}</h3>
+          <md-list>
+            ${group.transactions.map(txn => this._renderTransaction(txn))}
+          </md-list>
+        `
+      )}
 
       <grampsjs-pagination
         page="${this._page}"
@@ -389,7 +435,7 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
 
   async _fetchData() {
     this.loading = true
-    const url = transactionHistoryUrl({
+    let url = transactionHistoryUrl({
       page: this._page,
       pageSize: this._pageSize,
       search: this._search,
@@ -398,12 +444,29 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
       objectClass: this._objectClass,
       transType: this._transType,
     })
+    const params = new URLSearchParams()
+    const before = endOfDay(this._date)
+    if (before !== null) {
+      params.set('before', before)
+    }
+    if (this._user) {
+      params.set('user', this._user)
+    }
+    if (params.toString()) {
+      url = `${url}&${params}`
+    }
+    this._url = url
     const data = await this.appState.apiGet(url)
+    // A later page or date change has started a newer request
+    if (url !== this._url) {
+      return
+    }
     this.loading = false
     if ('data' in data) {
       this.error = false
       this._data = data.data
-      this._totalCount = data.total_count
+      // the header's value is a string
+      this._totalCount = Number(data.total_count)
       this._pages = Math.ceil(this._totalCount / this._pageSize)
     } else if ('error' in data) {
       this.error = true
@@ -426,6 +489,35 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
   }
 
   _applyFilters() {
+    this._reload()
+  }
+
+  _handleDateChange(event) {
+    this._setDate(event.target.value)
+  }
+
+  _handleDateClear() {
+    this._setDate('')
+  }
+
+  _handleUserChange(event) {
+    if (event.detail.value === this._user) {
+      return
+    }
+    this._user = event.detail.value
+    this._reload()
+  }
+
+  _setDate(value) {
+    if (value === this._date) {
+      return
+    }
+    this._date = value
+    this._reload()
+  }
+
+  // Shows the first page for the current filters
+  _reload() {
     if (this._page === 1) {
       this._fetchData()
     } else {
@@ -439,6 +531,8 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
 
   handleUpdateStaleData() {
     this._fetchData()
+    // A change may come from a user who had no changes before
+    this.renderRoot.querySelector('grampsjs-history-user-select')?.refresh()
   }
 
   update(changed) {

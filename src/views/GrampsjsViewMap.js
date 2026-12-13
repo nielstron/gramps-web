@@ -1,4 +1,5 @@
 import {html, css} from 'lit'
+import {keyed} from 'lit/directives/keyed.js'
 import {repeat} from 'lit/directives/repeat.js'
 import '@material/web/list/list.js'
 import '@material/web/list/list-item.js'
@@ -30,7 +31,6 @@ import '../components/GrampsjsPillToggle.js'
 import '../components/GrampsjsMapTileLayer.js'
 import '../components/GrampsjsMapVectorLayer.js'
 import {
-  apiVersionAtLeast,
   fireEvent,
   getGregorianYears,
   isDateBetweenYears,
@@ -244,6 +244,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._dataFamilies = []
     this._dataPeople = []
     this._filteredPlaces = []
+    // The handles of the events matching the place filters, by place
+    this._eventHandlesByPlace = new Map()
     this._dataLayers = []
     const layerSettings = getMapLayerSettings()
     // The Wikidata building layer is off until the user switches it on. The
@@ -712,13 +714,20 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (selection?.type !== 'place') {
       return ''
     }
-    return html`
-      <grampsjs-place-box
-        handle="${selection.handle}"
-        name="${selection.name}"
-        .appState="${this.appState}"
-      ></grampsjs-place-box>
-    `
+    // Mount a new panel so the selected event handles never filter the
+    // previous place's data while the new details are loading.
+    return keyed(
+      selection.handle,
+      html`
+        <grampsjs-place-box
+          handle="${selection.handle}"
+          name="${selection.name}"
+          .eventHandles="${this._eventHandlesByPlace.get(selection.handle) ??
+          null}"
+          .appState="${this.appState}"
+        ></grampsjs-place-box>
+      `
+    )
   }
 
   _renderMapEventList() {
@@ -992,6 +1001,9 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (this._selection !== selection) return
     if (!('data' in data)) {
       this._select(null)
+      if (data.error) {
+        fireEvent(this, 'grampsjs:error', {message: data.error})
+      }
       return
     }
     const extPerson = data.data
@@ -1628,7 +1640,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   _applyPlaceFilter() {
-    this._filteredPlaces = filterPlaces(
+    const {places, eventHandlesByPlace} = filterPlaces(
       this._dataPlaces,
       this._eventsByPlace ?? groupEventsByPlace(this._dataEvents),
       {
@@ -1636,6 +1648,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         eventTypes: this._eventTypes,
       }
     )
+    this._filteredPlaces = places
+    this._eventHandlesByPlace = eventHandlesByPlace
   }
 
   async firstUpdated() {
@@ -1808,25 +1822,23 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   // Places with the shape {handle, profile: {name, lat, long}}
   async _getPlaces() {
-    if (apiVersionAtLeast(this.appState.dbInfo, 3, 23)) {
-      const data = await this.appState.apiGet('/api/places/coordinates/')
-      if (!('data' in data)) return data
-      return {
-        data: data.data.map(({handle, name, lat, long}) => ({
-          handle,
-          profile: {name, lat, long},
-        })),
-      }
+    const data = await this.appState.apiGet('/api/places/coordinates/')
+    if (!('data' in data)) return data
+    return {
+      data: data.data.map(({handle, name, lat, long}) => ({
+        handle,
+        profile: {name, lat, long},
+      })),
     }
-    return this.appState.apiGet(
-      `/api/places/?locale=${
-        this.appState.i18n.lang || 'en'
-      }&profile=self&place_hierarchy=0&keys=handle,profile`
-    )
   }
 
   async _fetchPlaces() {
+    const request = {}
+    this._placesRequest = request
     const data = await this._getPlaces()
+    // a later request replaces this one
+    if (request !== this._placesRequest) return
+    this._placesRequest = null
     this.loading = false
     if ('data' in data) {
       this.error = false
@@ -1849,9 +1861,14 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   async _fetchEvents() {
+    const request = {}
+    this._eventsRequest = request
     const data = await this.appState.apiGet(
       '/api/events/?keys=date,handle,place,type'
     )
+    // a later request replaces this one
+    if (request !== this._eventsRequest) return
+    this._eventsRequest = null
     this.loading = false
     if ('data' in data) {
       this.error = false

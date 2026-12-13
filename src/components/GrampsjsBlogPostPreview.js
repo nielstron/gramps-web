@@ -6,9 +6,17 @@ import {html, css, LitElement} from 'lit'
 import {sharedStyles} from '../SharedStyles.js'
 
 import './GrampsjsNoteContent.js'
-import './GrampsjsTimedelta.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {IMAGE_PLACEHOLDER} from '../inlineImages.js'
+import {formatBlogPostDate} from '../blog.js'
+
+// The date of a post: its date attribute, else the first publication date
+// the server stores, else its last change
+const postDate = (source, lang) =>
+  formatBlogPostDate(
+    {...source, change: blogPublicationTimestamp(source) ?? source.change},
+    lang
+  )
 
 export class GrampsjsBlogPostPreview extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -97,14 +105,7 @@ export class GrampsjsBlogPostPreview extends GrampsjsAppStateMixin(LitElement) {
             : ''}
         </div>
         <div class="clear"></div>
-        <div id="date">
-          ${this.appState.i18n.lang && blogPublicationTimestamp(this.data)
-            ? html`<grampsjs-timedelta
-                timestamp="${blogPublicationTimestamp(this.data)}"
-                locale="${this.appState.i18n.lang}"
-              ></grampsjs-timedelta>`
-            : ''}
-        </div>
+        <div id="date">${postDate(this.data, this.appState.i18n.lang)}</div>
       </div>
     `
   }

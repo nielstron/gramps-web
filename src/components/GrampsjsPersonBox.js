@@ -5,7 +5,8 @@ import '@material/web/button/text-button.js'
 import './GrampsjsGallery.js'
 import './GrampsjsEvents.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
-import {fireEvent, personProfileDisplayName} from '../util.js'
+import {fireEvent} from '../util.js'
+import {personProfileName} from '../personName.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {formatDateString} from '../date.js'
 import {getSymbols} from '../symbols.js'
@@ -40,12 +41,19 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
           font-size: 16px;
         }
 
-        .right {
-          text-align: right;
+        .actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px;
           position: sticky;
           bottom: 0;
           background: var(--md-sys-color-surface-container-high);
           margin-top: 4px;
+        }
+
+        .actions md-text-button {
+          margin-inline-start: auto;
         }
 
         p {
@@ -95,7 +103,7 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
   renderContent() {
     const person = this.personData || this._data?.data
     if (!person) return ''
-    const fullName = personProfileDisplayName(person.profile)
+    const fullName = personProfileName(person.profile, {unnamed: ''})
     const birthDate = formatDateString(person.profile?.birth?.date)
     const birthPlace = person.profile?.birth?.place_name || ''
     const deathDate = formatDateString(person.profile?.death?.date)
@@ -144,7 +152,8 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
             ></grampsjs-events>
           `
         : ''}
-      <div class="right">
+      <div class="actions">
+        <slot name="actions"></slot>
         <md-text-button href="${appUrl(`/person/${person.gramps_id}`)}"
           >${this._('Show Details')}</md-text-button
         >

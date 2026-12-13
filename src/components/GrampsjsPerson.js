@@ -30,6 +30,7 @@ import {formatDateString} from '../date.js'
 import {surnameWithBirthName} from '../name.js'
 import {DEFAULT_TREE_VIEW, getTreePath} from '../treeDefaults.js'
 import {sortEventsByKnownOrder} from '../util/reorder.js'
+import {personProfileName} from '../personName.js'
 
 export class GrampsjsPerson extends GrampsjsObject {
   static get styles() {
@@ -679,9 +680,7 @@ export class GrampsjsPerson extends GrampsjsObject {
       }
       const isRelated = !familyEventHandles.has(te.handle)
       const personName = isRelated
-        ? [te.person?.name_given, te.person?.name_surname]
-            .filter(Boolean)
-            .join(' ')
+        ? personProfileName(te.person, {unnamed: ''})
         : ''
       entries.push({
         sortKey: timelineOrder.get(te.handle),

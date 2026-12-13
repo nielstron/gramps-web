@@ -10,6 +10,32 @@ import {sharedStyles} from '../SharedStyles.js'
 import {fireEvent, emptyDate} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
+/*
+attribute list after an action of the attributes editor in a dialog
+or null for an action it doesnt handle
+*/
+export function changeRefAttributes(list, {action, data, index, to}) {
+  const attrs = [...(list ?? [])]
+  if (action === 'addAttribute') {
+    return [...attrs, {_class: 'Attribute', ...data}]
+  }
+  if (index === undefined || index < 0 || index >= attrs.length) {
+    return null
+  }
+  if (action === 'updateAttribute') {
+    return attrs.map((attr, i) => (i === index ? {...attr, ...data} : attr))
+  }
+  if (action === 'delAttr') {
+    return attrs.filter((_attr, i) => i !== index)
+  }
+  if (action === 'moveListItem' && to >= 0 && to < attrs.length) {
+    const [moved] = attrs.splice(index, 1)
+    attrs.splice(to, 0, moved)
+    return attrs
+  }
+  return null
+}
+
 export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
@@ -35,6 +61,11 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
           margin-bottom: 0;
         }
 
+        h4.label.ref {
+          margin-top: 24px;
+          margin-bottom: 0;
+        }
+
         md-dialog {
           max-width: 100vw;
           min-width: 50vw;
@@ -50,9 +81,6 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       data: {type: Object},
-      types: {type: Object},
-      typesLocale: {type: Object},
-      loadingTypes: {type: Boolean},
       // postUrl: {type: String},
       // itemPath: {type: String},
       // objClass: {type: String},
@@ -73,9 +101,6 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this.data = {}
-    this.types = {}
-    this.typesLocale = {}
-    this.loadingTypes = false
     // this.postUrl = ''
     // this.itemPath = ''
     // this.objClass = ''
@@ -188,12 +213,73 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  // pickers for the citations and notes of a secondary object
+  renderRefCitationsAndNotes() {
+    return html`
+      ${this._renderRefObjectList(
+        'citation',
+        'Citations',
+        this.data.citation_list
+      )}
+      ${this._renderRefObjectList('note', 'Notes', this.data.note_list)}
+    `
+  }
+
+  _renderRefObjectList(objectType, heading, handles) {
+    return html`
+      <h4 class="label ref">${this._(heading)}</h4>
+      <grampsjs-form-select-object-list
+        multiple
+        fixedMenuPosition
+        objectType="${objectType}"
+        .appState="${this.appState}"
+        id="ref-${objectType}-select"
+        label="${this._('Select')}"
+        .objectsInitial="${(handles ?? []).map(handle => ({
+          object_type: objectType,
+          object: {},
+          handle,
+        }))}"
+        class="edit"
+      ></grampsjs-form-select-object-list>
+    `
+  }
+
+  // Editor for the attributes of a secondary object
+  renderRefAttributes(attributeCategory) {
+    return html`
+      <h4 class="label ref">${this._('Attributes')}</h4>
+      <grampsjs-attributes
+        edit
+        hasEdit
+        nested
+        attributeCategory="${attributeCategory}"
+        .appState="${this.appState}"
+        .data="${this.data.attribute_list ?? []}"
+        @edit:action="${this._handleRefAttributeAction}"
+      ></grampsjs-attributes>
+    `
+  }
+
+  _handleRefAttributeAction(e) {
+    e.preventDefault()
+    e.stopPropagation()
+    const list = changeRefAttributes(this.data.attribute_list, e.detail)
+    if (list) {
+      this.data = {...this.data, attribute_list: list}
+    }
+  }
+
   _handleDialogSave() {
     fireEvent(this, 'object:save', {data: this.data})
     if (!this.noReset) this._reset()
   }
 
   _handleDialogKeydown(e) {
+    const dialog = e.composedPath().find(el => el.tagName === 'MD-DIALOG')
+    if (dialog !== this.renderRoot.querySelector('md-dialog')) {
+      return
+    }
     if (e.key === 'Escape') {
       this._handleDialogCancel()
     }
@@ -222,43 +308,10 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
     this._openDialog()
   }
 
-  updateTypeData() {
-    this.loadingTypes = true
-    this.appState
-      .apiGet('/api/types/')
-      .then(data => {
-        if ('data' in data) {
-          this.types = data.data || {}
-        } else if ('error' in data) {
-          fireEvent(this, 'grampsjs:error', {message: data.error})
-        }
-      })
-      .then(() => {
-        this.appState.apiGet('/api/types/?locale=1').then(data => {
-          this.loadingTypes = false
-          if ('data' in data) {
-            this.typesLocale = data.data || {}
-            this.error = false
-          } else if ('error' in data) {
-            fireEvent(this, 'grampsjs:error', {message: data.error})
-          }
-        })
-      })
-  }
-
   firstUpdated() {
-    this.updateTypeData()
-  }
-
-  translateTypeName(isCustom, typeKey, string) {
-    const types =
-      (this.types[isCustom ? 'custom' : 'default'] || {})[typeKey] || []
-    const ind = types.indexOf(string)
-    try {
-      return this.typesLocale[isCustom ? 'custom' : 'default'][typeKey][ind]
-    } catch {
-      return string
-    }
+    // The form is only rendered into an open dialog, and md-dialog.open is
+    // set asynchronously: render again once the dialog is open.
+    Promise.resolve().then(() => this.requestUpdate())
   }
 
   _handleFormData(e) {
@@ -413,6 +466,12 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
     }
     if (originalTarget.id === 'citation-select-list') {
       this.data = e.detail
+    }
+    if (originalTarget.id === 'ref-citation-select-list') {
+      this.data = {...this.data, citation_list: e.detail.data ?? []}
+    }
+    if (originalTarget.id === 'ref-note-select-list') {
+      this.data = {...this.data, note_list: e.detail.data ?? []}
     }
     if (originalTarget.id === 'personref-citation-select-list') {
       this.data = {...this.data, citation_list: e.detail.data}

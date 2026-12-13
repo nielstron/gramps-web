@@ -31,11 +31,13 @@ export const objectPickerButtonLabel = {
 const newBtnLabel = {
   place: 'Add a new place',
   source: 'Add a new source',
+  media: 'Add a new media object',
 }
 
 const newDialogTitle = {
   place: 'New Place',
   source: 'New Source',
+  media: 'New Media',
 }
 
 class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
@@ -162,16 +164,29 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
               ></grampsjs-form-new-source>
             `
           : ''}
+        ${this.objectType === 'media'
+          ? html`
+              <grampsjs-form-new-media
+                noReset
+                .appState="${this.appState}"
+                dialogTitle="${this._(newDialogTitle[this.objectType])}"
+              ></grampsjs-form-new-media>
+            `
+          : ''}
       </div>
     `
   }
 
+  // A new media object needs edit permission as well: the file is uploaded
+  // first, and its metadata is saved by updating the created object.
   _canCreate() {
+    const permissions = this.appState?.permissions ?? {}
     return (
       this.allowNew &&
       !this.hideButton &&
       this.objectType in newBtnLabel &&
-      !!this.appState?.permissions?.canAdd
+      !!permissions.canAdd &&
+      (this.objectType !== 'media' || !!permissions.canEdit)
     )
   }
 
@@ -224,11 +239,13 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _handleNewBtnClick() {
-    // The place and source forms contain object selectors themselves. Load
-    // them only when they are needed so that the custom-element modules do not
+    // The place, source and media forms contain object selectors themselves.
+    // Load them only when they are needed so that the custom-element modules do not
     // form an ESM cycle.
     if (this.objectType === 'source') {
       await import('./GrampsjsFormNewSource.js')
+    } else if (this.objectType === 'media') {
+      await import('./GrampsjsFormNewMedia.js')
     } else {
       await import('./GrampsjsFormNewPlace.js')
     }
@@ -243,27 +260,47 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
     if (this._creatingObject) return
     this._creatingObject = true
     const {objectType} = this
-    const handle = makeHandle()
-    const payload = {...e.detail.data, handle}
-    let data
+    let object
     try {
-      data = await this.appState.apiPost(
-        `/api/${objectTypeToEndpoint[objectType]}/`,
-        payload
-      )
+      object =
+        objectType === 'media'
+          ? await this._uploadMedia(e.detail.data)
+          : await this._postObject(objectType, e.detail.data)
     } finally {
       this._creatingObject = false
     }
-    if (!('data' in data)) {
-      fireEvent(this, 'grampsjs:error', {message: data.error})
-      return
-    }
+    if (!object) return
     this._newObjectDialogOpen = false
     // The form holding this selector may have been closed during the request.
     if (!this.isConnected) return
-    const object =
-      data.data.find(obj => obj.new?.handle === handle)?.new ?? payload
-    this._selectObject({object_type: objectType, handle, object})
+    this._selectObject({object_type: objectType, handle: object.handle, object})
+  }
+
+  // Returns the created object, or null after reporting the error.
+  async _postObject(objectType, data) {
+    const handle = makeHandle()
+    const payload = {...data, handle}
+    const result = await this.appState.apiPost(
+      `/api/${objectTypeToEndpoint[objectType]}/`,
+      payload
+    )
+    if (!('data' in result)) {
+      fireEvent(this, 'grampsjs:error', {message: result.error})
+      return null
+    }
+    return result.data.find(obj => obj.new?.handle === handle)?.new ?? payload
+  }
+
+  // Uploads the file chosen in the media form and saves the form's metadata.
+  // Returns the created media object, or null after the form reported the
+  // error.
+  async _uploadMedia(data) {
+    const form = this.renderRoot.querySelector('grampsjs-form-new-media')
+    const result = await form.upload(data)
+    if (!('data' in result)) return null
+    // upload() saves without firing db:changed.
+    fireEvent(window, 'db:changed')
+    return result.data
   }
 
   _handleNewObjectCancel(e) {

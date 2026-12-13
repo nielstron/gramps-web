@@ -1,4 +1,5 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest'
+import {render} from 'lit'
 
 import {GrampsjsViewMap} from '../../src/views/GrampsjsViewMap.js'
 import {WIKIDATA_LAYER_HANDLE} from '../../src/components/GrampsjsMapWikidataLayer.js'
@@ -638,11 +639,11 @@ function withEvents(view) {
     [
       'P1',
       [
-        {place: 'P1', type: 'Birth', date: date(1850)},
-        {place: 'P1', type: 'Death', date: date(1950)},
+        {handle: 'E1', place: 'P1', type: 'Birth', date: date(1850)},
+        {handle: 'E2', place: 'P1', type: 'Death', date: date(1950)},
       ],
     ],
-    ['P2', [{place: 'P2', type: 'Birth', date: date(1950)}]],
+    ['P2', [{handle: 'E3', place: 'P2', type: 'Birth', date: date(1950)}]],
   ])
 }
 
@@ -710,6 +711,26 @@ describe('map view: filters', () => {
     expect(view._timeFilterActive).to.equal(true)
     // The person's only place with coordinates has no event around 1860.
     expect(view._placesForMap).to.deep.equal([])
+  })
+
+  it('opens only matching events in ordinary place details under the map filters', () => {
+    const {view} = makeView()
+    withEvents(view)
+    setTimeFilter(view, 1950, 1)
+    view._handleMapMarkerClicked({detail: {handle: 'P1'}})
+    const panel = document.createElement('div')
+    render(view._renderPlaceDetails(), panel)
+    expect(
+      panel.querySelector('grampsjs-place-box').eventHandles
+    ).to.deep.equal(new Set(['E2']))
+
+    view._handleFilterChange({
+      detail: {timeFilter: false, eventTypes: ['Birth']},
+    })
+    render(view._renderPlaceDetails(), panel)
+    expect(
+      panel.querySelector('grampsjs-place-box').eventHandles
+    ).to.deep.equal(new Set(['E1']))
   })
 
   it('lists the event types of the tree, most frequent first', async () => {

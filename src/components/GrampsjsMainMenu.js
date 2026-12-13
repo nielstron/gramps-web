@@ -30,12 +30,14 @@ import {
   mdiFileExportOutline,
   mdiTimeline,
   mdiTimelineOutline,
+  mdiPuzzleOutline,
 } from '@mdi/js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {appUrl} from '../appUrl.js'
 import {availableNavigationItems, navigationMode} from '../navigation.js'
-import {getTreeBookmarks} from '../api.js'
+import {getTreeBookmarks, TREE_CONFIG_PLUGIN_MENU} from '../api.js'
+import {getViews, translate} from '../plugins/registry.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
 
@@ -188,18 +190,21 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
         this.requestUpdate()
       }
     }
+    this._handlePluginsChanged = () => this.requestUpdate()
   }
 
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('bookmark:changed', this._bookmarksChanged)
     window.addEventListener('storage', this._storageChanged)
+    window.addEventListener('plugins:changed', this._handlePluginsChanged)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     window.removeEventListener('bookmark:changed', this._bookmarksChanged)
     window.removeEventListener('storage', this._storageChanged)
+    window.removeEventListener('plugins:changed', this._handlePluginsChanged)
   }
 
   _tooltip(id, text) {
@@ -214,11 +219,42 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _item({id, path, pages, label}) {
-    const selected = [...pages, ...(SUB_PAGES[id] ?? [])].includes(
-      this.appState.path.page
-    )
     const [outline, filled = outline] = ICONS[id] ?? [mdiDotsHorizontal]
-    const text = this._(label)
+    return this._link({
+      id,
+      path,
+      selected: [...pages, ...(SUB_PAGES[id] ?? [])].includes(
+        this.appState.path.page
+      ),
+      text: this._(label),
+      outline,
+      filled,
+    })
+  }
+
+  // The plugin views the owner put in the menu, in the order they loaded
+  _pluginItems() {
+    const shown = this.appState.treeConfig?.[TREE_CONFIG_PLUGIN_MENU]
+    if (!Array.isArray(shown)) {
+      return []
+    }
+    const {page, pageId, pageId2} = this.appState.path
+    return getViews()
+      .filter(view => shown.includes(view.id))
+      .map(view =>
+        this._link({
+          id: `plugin-${view.key}-${view.name}`,
+          path: `/plugin/${view.key}/${view.name}`,
+          selected:
+            page === 'plugin' && pageId === view.key && pageId2 === view.name,
+          text: translate(view.key, view.title, this.appState.i18n),
+          outline: view.icon || mdiPuzzleOutline,
+        })
+      )
+  }
+
+  // path is relative to the app root and gets the base path prepended
+  _link({id, path, selected, text, outline, filled = outline}) {
     return html`
       <a
         id="nav-${id}"
@@ -277,12 +313,12 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
       .map(group => visible.filter(item => item.group === group))
     return html`
       <nav aria-label="${this._('Menu')}">
-        ${groups.map(
-          group =>
-            html`<div class="group">
-              ${group.map(item => this._item(item))}
-            </div>`
-        )}
+        ${[
+          ...groups.map(group => group.map(item => this._item(item))),
+          this._pluginItems(),
+        ]
+          .filter(group => group.length > 0)
+          .map(group => html`<div class="group">${group}</div>`)}
         ${this._renderAdvanced(advanced)}
       </nav>
     `

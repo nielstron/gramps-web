@@ -10,13 +10,11 @@ import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import {sdnToJsDate} from '../gcalendar.js'
 import {fireEvent, personAndFamilyEventHandles} from '../util.js'
 import {toIntlLocale} from '../locale.js'
+import {personProfileName} from '../personName.js'
+import {personEventsUrl} from '../personEventFilters.js'
 import '../components/GrampsjsTimeline.js'
 import '../components/GrampsjsFormSelectObject.js'
-import {
-  PERSON_SCOPE_SELF,
-  personScopeOptions,
-  personScopeRules,
-} from '../personScope.js'
+import {PERSON_SCOPE_SELF, personScopeOptions} from '../personScope.js'
 import {parseTimelineUrlState, timelineUrlFromState} from '../viewUrlState.js'
 
 const MIN_LABEL_WIDTH = 90
@@ -50,13 +48,7 @@ function filterLabel(obj) {
   if (!obj) return ''
   const o = obj.object
   if (obj.object_type === 'person') {
-    return (
-      [o?.profile?.name_given, o?.profile?.name_surname]
-        .filter(Boolean)
-        .join(' ') ||
-      o?.gramps_id ||
-      ''
-    )
+    return personProfileName(o?.profile, {unnamed: ''}) || o?.gramps_id || ''
   }
   return o?.profile?.name || o?.gramps_id || ''
 }
@@ -209,19 +201,8 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     const mode = this._personFilterMode
     this._relSeq = (this._relSeq ?? 0) + 1
     const seq = this._relSeq
-    const query = 'keys=handle,event_ref_list,extended&extend=family_list'
-    let url
-    if (mode === PERSON_SCOPE_SELF) {
-      if (!person?.handle) return
-      url = `/api/people/${person.handle}?${query}`
-    } else {
-      if (!person?.gramps_id) return
-      // depth 100 is intentionally large; actual results are bounded by tree size
-      const rules = personScopeRules(person.gramps_id, mode)
-      url = `/api/people/?rules=${encodeURIComponent(
-        JSON.stringify(rules)
-      )}&${query}`
-    }
+    const url = personEventsUrl(person, mode)
+    if (!url) return
     const result = await this.appState.apiGet(url)
     if (seq !== this._relSeq) return
     if ('data' in result) {

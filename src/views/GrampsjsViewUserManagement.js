@@ -5,11 +5,20 @@ import '@material/web/select/select-option'
 
 import {GrampsjsView} from './GrampsjsView.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
+import {apiVersionAtLeast, fireEvent} from '../util.js'
+import {apiGetOIDCConfig} from '../api.js'
+import {saveMergeResume, takeMergeResume} from '../userMerge.js'
+import {
+  canLinkInTree,
+  fetchLinkedPeople,
+  personHandleChange,
+  supportsPersonLink,
+} from '../userPersonLink.js'
 import '../components/GrampsjsUsers.js'
 import '../components/GrampsjsShareUrl.js'
 import '../components/GrampsjsChatPermissions.js'
 import {appUrl} from '../appUrl.js'
-import {fireEvent} from '../util.js'
+import '../components/GrampsjsRelogin.js'
 
 export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
   GrampsjsView
@@ -22,9 +31,15 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
           --md-icon-button-icon-size: 18px;
           --md-icon-button-state-layer-width: 32px;
           --md-icon-button-state-layer-height: 32px;
-          position: relative;
-          top: -5px;
+          display: flex;
           color: var(--grampsjs-body-font-color-40);
+        }
+
+        p.register-link {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
         }
 
         span.url {
@@ -46,6 +61,9 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
       inviteLinks: {type: Array},
       _actionBusy: {type: Boolean},
       _invitationError: {type: String},
+      _ownName: {type: String},
+      _people: {type: Object},
+      _localAuth: {type: Boolean},
     }
   }
 
@@ -57,6 +75,43 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
     this.inviteLinks = []
     this._actionBusy = false
     this._invitationError = ''
+    this._ownName = ''
+    this._people = {}
+    this._peopleRequest = 0
+    // known once the authentication config has loaded
+    this._localAuth = false
+    // retried after signing in again
+    this._pendingMerge = null
+  }
+
+  // The merge endpoint is new in API 3.26.0.
+  get _canMerge() {
+    return (
+      !!this.appState?.permissions?.canMergeUsers &&
+      apiVersionAtLeast(this.dbInfo, 3, 26)
+    )
+  }
+
+  get _personLink() {
+    return supportsPersonLink(this.dbInfo)
+  }
+
+  get _isMulti() {
+    return !!this.dbInfo?.server?.multi_tree
+  }
+
+  get _ownTree() {
+    return this.appState?.auth?.claims?.tree ?? ''
+  }
+
+  // The welcome endpoint is new in API 3.27.0. Its link sets a password,
+  // which servers with only OIDC sign-in refuse.
+  get _canWelcome() {
+    return (
+      apiVersionAtLeast(this.dbInfo, 3, 27) &&
+      !!this.dbInfo?.server?.email &&
+      this._localAuth
+    )
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -74,7 +129,7 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
           ></grampsjs-chat-permissions>`
         : ''}
       ${this.dbInfo?.server?.multi_tree
-        ? html` <p>
+        ? html` <p class="register-link">
             ${this._('Registration link')}:
             <span class="url">${this._registerUrl}</span>
             <grampsjs-share-url
@@ -91,7 +146,13 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
         .inviteLinks="${this.inviteLinks}"
         .busy="${this._actionBusy}"
         .invitationError="${this._invitationError}"
-        ?ismulti="${!!this.dbInfo?.server?.multi_tree}"
+        ?ismulti="${this._isMulti}"
+        ?canmerge="${this._canMerge}"
+        ?canwelcome="${this._canWelcome}"
+        ownName="${this._ownName}"
+        ?personlink="${this._personLink}"
+        ownTree="${this._ownTree}"
+        .people="${this._people}"
         @user:updated="${this._handleUserChanged}"
         @user:invited="${this._handleUserInvited}"
         @user:added="${this._handleUserAdded}"
@@ -102,8 +163,16 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
         @user:revoke-invite-link="${this._handleRevokeInviteLink}"
         @user:deleted="${this._handleUserDeleted}"
         @user:added-multiple="${this._handleUsersAdded}"
+        @user:merge="${this._handleUserMerge}"
+        @user:welcome="${this._handleUserWelcome}"
       >
       </grampsjs-users>
+      <grampsjs-relogin
+        .appState="${this.appState}"
+        username="${this._ownName}"
+        @relogin="${this._handleRelogin}"
+        @relogin-redirect="${this._saveMerge}"
+      ></grampsjs-relogin>
     `
   }
 
@@ -111,6 +180,72 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
     this._fetchUserData()
     this._fetchInvitations()
     this._fetchInviteLinks()
+    this._fetchOwnName()
+    this._fetchAuthConfig()
+  }
+
+  async _fetchAuthConfig() {
+    const config = await apiGetOIDCConfig()
+    this._localAuth =
+      !('error' in config) && !(config.enabled && config.disable_local_auth)
+  }
+
+  async _fetchOwnName() {
+    const res = await this.appState.apiGet('/api/users/-/')
+    this._ownName = res?.data?.name ?? ''
+  }
+
+  // Merging needs a fresh token.
+  _handleUserMerge(e) {
+    const {source, target} = e.detail
+    if (this.appState.auth.isTokenFresh()) {
+      this._mergeUser(source, target)
+      return
+    }
+    this._pendingMerge = {source, target}
+    this.renderRoot.querySelector('grampsjs-relogin').show()
+  }
+
+  // Signing in again through a provider leaves the page.
+  _saveMerge() {
+    if (this._pendingMerge) {
+      saveMergeResume(this._pendingMerge)
+    }
+  }
+
+  // Shows the confirmation of an interrupted merge again.
+  _resumeMerge() {
+    const merge = takeMergeResume()
+    if (merge && this._canMerge) {
+      this.renderRoot
+        .querySelector('grampsjs-users')
+        ?.showMergeDialog(merge.source, merge.target)
+    }
+  }
+
+  _handleRelogin() {
+    const merge = this._pendingMerge
+    this._pendingMerge = null
+    if (merge) {
+      this._mergeUser(merge.source, merge.target)
+    }
+  }
+
+  async _mergeUser(source, target) {
+    const res = await this.appState.apiPost(
+      `/api/users/${encodeURIComponent(target)}/merge/`,
+      {source},
+      {dbChanged: false, requireFresh: true}
+    )
+    if ('error' in res) {
+      fireEvent(this, 'grampsjs:error', {message: res.error})
+    } else {
+      fireEvent(this, 'grampsjs:notification', {
+        message: this._('Users merged'),
+      })
+    }
+    // the list may be out of date, e.g. if a user was deleted meanwhile
+    this._fetchUserData()
   }
 
   // users can be added elsewhere, e.g. by restoring a backup
@@ -120,11 +255,21 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
 
   _handleUserChanged(e) {
     const data = e.detail
-    this._updateUser(e.detail.name, {
-      role: data.role,
-      email: data.email,
-      full_name: data.full_name,
-    })
+    // the API refuses null, e.g. the e-mail of a user who has none
+    const payload = Object.fromEntries(
+      ['role', 'email', 'full_name']
+        .map(key => [key, data[key]])
+        .filter(([, value]) => value !== null && value !== undefined)
+    )
+    const user = this.userData.find(u => u.name === data.name)
+    const personHandle = personHandleChange(
+      user?.person_handle,
+      data.person_handle
+    )
+    if (personHandle !== undefined) {
+      payload.person_handle = personHandle
+    }
+    this._updateUser(data.name, payload)
   }
 
   async _handleUserInvited(e) {
@@ -269,6 +414,26 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
     else this.invitations = result.data
   }
 
+  _handleUserWelcome(e) {
+    this._sendWelcome(e.detail)
+  }
+
+  async _sendWelcome(username) {
+    const query = new URLSearchParams({locale: this.appState.i18n.lang || 'en'})
+    const res = await this.appState.apiPost(
+      `/api/users/${encodeURIComponent(username)}/welcome/?${query}`,
+      {},
+      {dbChanged: false}
+    )
+    if ('error' in res) {
+      fireEvent(this, 'grampsjs:error', {message: res.error})
+    } else {
+      fireEvent(this, 'grampsjs:notification', {
+        message: this._('Welcome e-mail sent'),
+      })
+    }
+  }
+
   _handleUserDeleted(e) {
     this._deleteUser(e.detail)
   }
@@ -308,12 +473,37 @@ export class GrampsjsViewUserManagement extends GrampsjsStaleDataMixin(
     })
   }
 
+  updated(changed) {
+    super.updated(changed)
+    if (changed.has('userData') || changed.has('dbInfo')) {
+      this._fetchPeople()
+    }
+  }
+
+  // The people the users of this tree are linked to
+  async _fetchPeople() {
+    this._peopleRequest += 1
+    const request = this._peopleRequest
+    if (!this._personLink) {
+      this._people = {}
+      return
+    }
+    const handles = this.userData
+      .filter(user => canLinkInTree(user, this._ownTree, this._isMulti))
+      .map(user => user.person_handle)
+    const people = await fetchLinkedPeople(this.appState, handles)
+    if (request === this._peopleRequest) {
+      this._people = people
+    }
+  }
+
   _fetchUserData() {
     this.loading = true
     this.appState.apiGet('/api/users/').then(data => {
       if ('data' in data) {
         this.error = false
         this.userData = data.data
+        this.updateComplete.then(() => this._resumeMerge())
       } else if ('error' in data) {
         this.error = true
         this._errorMessage = data.error

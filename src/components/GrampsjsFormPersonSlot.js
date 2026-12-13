@@ -30,9 +30,6 @@ export class GrampsjsFormPersonSlot extends _PersonSlotBase {
   static get properties() {
     return {
       showRelTypes: {type: Boolean},
-      types: {type: Object},
-      typesLocale: {type: Object},
-      loadingTypes: {type: Boolean},
       _selectedHandles: {type: Array, state: true},
       _frel: {type: Object, state: true},
       _mrel: {type: Object, state: true},
@@ -42,9 +39,6 @@ export class GrampsjsFormPersonSlot extends _PersonSlotBase {
   constructor() {
     super()
     this.showRelTypes = false
-    this.types = {}
-    this.typesLocale = {}
-    this.loadingTypes = false
     this._selectedHandles = []
     this._frel = null
     this._mrel = null
@@ -80,22 +74,16 @@ export class GrampsjsFormPersonSlot extends _PersonSlotBase {
           id="child-frel"
           heading="${this._('Relationship to _Father:').replace(':', '')}"
           .appState="${this.appState}"
-          ?loadingTypes="${this.loadingTypes}"
           typeName="child_reference_types"
           defaultValue="Birth"
-          .types="${this.types}"
-          .typesLocale="${this.typesLocale}"
         ></grampsjs-form-select-type>
         <grampsjs-form-select-type
           required
           id="child-mrel"
           heading="${this._('Relationship to _Mother:').replace(':', '')}"
           .appState="${this.appState}"
-          ?loadingTypes="${this.loadingTypes}"
           typeName="child_reference_types"
           defaultValue="Birth"
-          .types="${this.types}"
-          .typesLocale="${this.typesLocale}"
         ></grampsjs-form-select-type>
       </div>
     `

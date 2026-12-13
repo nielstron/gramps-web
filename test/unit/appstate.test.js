@@ -3,7 +3,6 @@ import {
   appStateUpdatePermissions,
   getInitialAppState,
   isTaskActive,
-  isTaskInTree,
 } from '../../src/appState.js'
 
 // Minimal fake JWT with known permissions claims.
@@ -63,6 +62,24 @@ describe('appStateUpdatePermissions', () => {
     const result = appStateUpdatePermissions(BASE_STATE)
     expect(result.permissions.canManageBackups).to.be.true
     expect(result.permissions.canEditTree).to.be.false
+  })
+
+  it('sets canMergeUsers only with both other-tree user permissions', () => {
+    localStorage.setItem(
+      'access_token',
+      makeFakeJwt({permissions: ['EditOtherTreeUser'], exp: 9999999999})
+    )
+    expect(appStateUpdatePermissions(BASE_STATE).permissions.canMergeUsers).to
+      .be.false
+    localStorage.setItem(
+      'access_token',
+      makeFakeJwt({
+        permissions: ['EditOtherTreeUser', 'DeleteOtherTreeUser'],
+        exp: 9999999999,
+      })
+    )
+    expect(appStateUpdatePermissions(BASE_STATE).permissions.canMergeUsers).to
+      .be.true
   })
 
   it('does not set canViewOtherTree for an owner-level token', () => {
@@ -125,21 +142,6 @@ describe('appStateUpdatePermissions', () => {
     )
     appStateUpdatePermissions(BASE_STATE)
     expect(BASE_STATE.permissions).to.deep.equal({})
-  })
-})
-
-describe('isTaskInTree', () => {
-  it('keeps tasks of the current tree and drops those of other trees', () => {
-    expect(isTaskInTree({tree: 'tree-a'}, 'tree-a')).to.be.true
-    expect(isTaskInTree({tree: 'tree-b'}, 'tree-a')).to.be.false
-  })
-
-  it('keeps tasks without a tree field', () => {
-    expect(isTaskInTree({task_id: 'x'}, 'tree-a')).to.be.true
-  })
-
-  it('keeps all tasks when the current tree is unknown', () => {
-    expect(isTaskInTree({tree: 'tree-b'}, undefined)).to.be.true
   })
 })
 

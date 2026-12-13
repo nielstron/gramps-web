@@ -31,6 +31,7 @@ import {fireEvent} from '../util.js'
 import {getTreeName} from '../api.js'
 import {appUrl} from '../appUrl.js'
 import {pageTitleParts, pageTitleDetail} from '../routing.js'
+import {getViews, translate} from '../plugins/registry.js'
 import {sharedStyles, appBarIconButtonStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
@@ -274,6 +275,7 @@ export class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
     this._disableEditMode = this._disableEditMode.bind(this)
     this._handleCloseRequest = this._handleCloseRequest.bind(this)
     this._handleKeydown = this._handleKeydown.bind(this)
+    this._handlePluginsChanged = () => this.requestUpdate()
   }
 
   get _small() {
@@ -353,6 +355,16 @@ export class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
     this._searching = false
   }
 
+  // A plugin view is titled by its plugin, already translated
+  _pluginTitleParts({pageId, pageId2}) {
+    const view = getViews().find(v => v.key === pageId && v.name === pageId2)
+    if (!view) {
+      return []
+    }
+    const title = translate(view.key, view.title, this.appState.i18n)
+    return [{title, literal: true}]
+  }
+
   // The page's title, from the outermost part, each part but the last leading
   // to the page it names. The last part is the current page, unless it has a
   // link of its own, which leads up from the current page. With the drawer
@@ -361,7 +373,10 @@ export class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
   // for the last part only.
   _renderPageTitle() {
     const {path} = this.appState
-    const allParts = pageTitleParts(path, pageTitleDetail(path, this.pageTitle))
+    const allParts =
+      path.page === 'plugin'
+        ? this._pluginTitleParts(path)
+        : pageTitleParts(path, pageTitleDetail(path, this.pageTitle))
     const parts = this._small ? allParts.slice(-1) : allParts
     const treeName = this.showTreeName ? getTreeName(this.appState) : ''
     return html`
@@ -653,11 +668,13 @@ export class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
     window.addEventListener('edit-mode:off', this._disableEditMode)
     window.addEventListener('edit-mode:close-request', this._handleCloseRequest)
     window.addEventListener('keydown', this._handleKeydown)
+    window.addEventListener('plugins:changed', this._handlePluginsChanged)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     window.removeEventListener('scroll', this._handleScroll)
+    window.removeEventListener('plugins:changed', this._handlePluginsChanged)
     window.removeEventListener('search:focus', this._focusSearch)
     window.removeEventListener('edit-mode:on', this._enableEditMode)
     window.removeEventListener('edit-mode:off', this._disableEditMode)

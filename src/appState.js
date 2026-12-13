@@ -187,7 +187,6 @@ export function getInitialAppState(initialPath = window.location.pathname) {
     for (const t of res.data) {
       if (
         isTaskActive(t) &&
-        isTaskInTree(t, auth.tabTreeId) &&
         !activeTasks.has(t.task_id) &&
         stripTaskPrefix(t.name) in TASK_LABELS
       ) {
@@ -319,6 +318,7 @@ export function getInitialAppState(initialPath = window.location.pathname) {
       canEdit: false,
       canViewPrivate: false,
       canManageUsers: false,
+      canMergeUsers: false,
       canImport: false,
       canUseChat: false,
       canUpgradeTree: false,
@@ -438,16 +438,9 @@ export function getInitialAppState(initialPath = window.location.pathname) {
   }
 }
 
-// Matched against the tab's pinned tree, not the shared token, so task state
-// stays scoped to the tree whose data this tab loaded. Tasks without a `tree`
-// field (older backends, tree-independent tasks) are shown in every tree.
-export function isTaskInTree(task, treeId) {
-  return !task?.tree || !treeId || task.tree === treeId
-}
-
-// Newer backends report a `status` field and keep it accurate (lost and
-// pre-upgrade tasks are neither queued nor running). Older backends only have
-// the Celery state.
+// Tasks listed by the API have a `status` field that is kept accurate (lost
+// and pre-upgrade tasks are neither queued nor running). Tasks tracked in this
+// tab only have the Celery state.
 export function isTaskActive(task) {
   if (task?.status) {
     return ['queued', 'running'].includes(task.status)
@@ -463,6 +456,10 @@ export function appStateUpdatePermissions(appState) {
     canViewPrivate: rawPermissions.includes('ViewPrivate'),
     canManageUsers: rawPermissions.includes('EditOtherUser'),
     canManageSettings: rawPermissions.includes('EditSettings'),
+    // site admins only, like the API's user merge
+    canMergeUsers:
+      rawPermissions.includes('EditOtherTreeUser') &&
+      rawPermissions.includes('DeleteOtherTreeUser'),
     canImport: rawPermissions.includes('ImportFile'),
     canUseChat: rawPermissions.includes('UseChat'),
     canUpgradeTree: rawPermissions.includes('UpgradeSchema'),

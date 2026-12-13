@@ -27,6 +27,9 @@ export const GrampsjsNewSourceMixin = superClass =>
     constructor() {
       super()
       this.data = {...dataDefault}
+      // Off in the create dialog of an object selector, so that inline
+      // creation stays one dialog deep.
+      this.allowNewMedia = false
     }
 
     renderForm() {
@@ -82,11 +85,8 @@ export const GrampsjsNewSourceMixin = superClass =>
             id="reporef-media-type"
             heading=" "
             .appState="${this.appState}"
-            ?loadingTypes="${this.loadingTypes}"
             typeName="source_media_types"
             defaultValue="Unknown"
-            .types="${this.types}"
-            .typesLocale="${this.typesLocale}"
           >
           </grampsjs-form-select-type>
         </div>
@@ -94,6 +94,7 @@ export const GrampsjsNewSourceMixin = superClass =>
         <h3 class="label">${this._('Media')}</h3>
         <grampsjs-form-select-object-list
           multiple
+          ?allowNew="${this.allowNewMedia}"
           id="object-media"
           objectType="media"
           .appState="${this.appState}"

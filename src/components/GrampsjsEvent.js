@@ -16,6 +16,7 @@ import {
   getGregorianYears,
 } from '../util.js'
 import {formatDateString} from '../date.js'
+import {personProfileName} from '../personName.js'
 import './GrampsjsObjectLink.js'
 import {
   eventTitleAttributeType,
@@ -194,7 +195,7 @@ export class GrampsjsEvent extends GrampsjsObject {
     if (obj === undefined) {
       return ''
     }
-    return `${obj?.name_given || '…'} ${obj?.name_surname || '…'}`
+    return personProfileName(obj)
   }
 
   // eslint-disable-next-line class-methods-use-this

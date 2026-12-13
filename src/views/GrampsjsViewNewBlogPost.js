@@ -273,6 +273,7 @@ export class GrampsjsViewNewBlogPost extends GrampsjsViewNewSource {
   }
 
   firstUpdated() {
+    super.firstUpdated()
     this._fetchBlogTagHandle()
   }
 

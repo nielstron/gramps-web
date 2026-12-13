@@ -26,6 +26,10 @@ import {GrampsjsTableBase} from './GrampsjsTableBase.js'
 import {userRoles} from './GrampsjsFormUser.js'
 import {fireEvent} from '../util.js'
 import {toIntlLocale} from '../locale.js'
+import {appUrl} from '../appUrl.js'
+import {personName} from '../personName.js'
+import {mergeTargets} from '../userMerge.js'
+import {canLinkInTree} from '../userPersonLink.js'
 
 import './GrampsjsTooltip.js'
 import './GrampsjsShareUrl.js'
@@ -127,6 +131,12 @@ export class GrampsjsUsers extends GrampsjsTableBase {
     return {
       dialogContent: {type: String},
       ismulti: {type: Boolean},
+      canmerge: {type: Boolean},
+      canwelcome: {type: Boolean},
+      ownName: {type: String},
+      personlink: {type: Boolean},
+      ownTree: {type: String},
+      people: {type: Object},
       _downloadUrl: {type: String},
       _userData: {type: Array},
       _filterText: {type: String},
@@ -145,6 +155,13 @@ export class GrampsjsUsers extends GrampsjsTableBase {
     super()
     this.dialogContent = ''
     this.ismulti = false
+    this.canmerge = false
+    this.canwelcome = false
+    this.ownName = ''
+    this.personlink = false
+    this.ownTree = ''
+    this.people = {}
+    this._mergeTarget = ''
     this._downloadUrl = ''
     this._userData = []
     this._filterText = ''
@@ -185,6 +202,7 @@ export class GrampsjsUsers extends GrampsjsTableBase {
               <th>${this._('E-mail')}</th>
               <th>${this._('Role')}</th>
               <th>${this._('Account Source')}</th>
+              ${this.personlink ? html`<th>${this._('Person')}</th>` : ''}
               <th></th>
             </tr>
           </thead>
@@ -196,6 +214,9 @@ export class GrampsjsUsers extends GrampsjsTableBase {
                 <td>${obj.email}</td>
                 <td>${this._(userRoles[obj.role])}</td>
                 <td>${obj.account_source || this._('Password')}</td>
+                ${this.personlink
+                  ? html`<td>${this._renderPerson(obj)}</td>`
+                  : ''}
                 <td class="user-actions">
                   <md-icon-button
                     aria-label="${this._('Send password reset')}"
@@ -259,6 +280,22 @@ export class GrampsjsUsers extends GrampsjsTableBase {
         ? this._inviteLinkDialog()
         : this.dialogContent}
     `
+  }
+
+  _canLinkPerson(user) {
+    return this.personlink && canLinkInTree(user, this.ownTree, this.ismulti)
+  }
+
+  _renderPerson(user) {
+    const person = this._canLinkPerson(user)
+      ? this.people[user.person_handle]
+      : null
+    if (!person) {
+      return ''
+    }
+    return html`<a href="${appUrl(`/person/${person.gramps_id}`)}"
+      >${personName(person)}</a
+    >`
   }
 
   _renderFilterBar() {
@@ -663,9 +700,30 @@ export class GrampsjsUsers extends GrampsjsTableBase {
             .data="${user}"
             .appState="${this.appState}"
             ?ismulti="${this.ismulti}"
+            ?personLink="${this._canLinkPerson(user)}"
           ></grampsjs-form-user>
         </div>
         <div slot="actions">
+          ${this._canMerge(user)
+            ? html`
+                <md-text-button
+                  class="merge"
+                  @click="${() => this._handleMergeClick(username)}"
+                >
+                  ${this._('Merge into…')}
+                </md-text-button>
+              `
+            : ''}
+          ${this._canWelcome(user)
+            ? html`
+                <md-text-button
+                  class="welcome"
+                  @click="${() => this._handleWelcomeClick(username)}"
+                >
+                  ${this._('Send welcome e-mail')}
+                </md-text-button>
+              `
+            : ''}
           <md-text-button
             @click="${() => {
               this.dialogContent = ''
@@ -679,6 +737,116 @@ export class GrampsjsUsers extends GrampsjsTableBase {
         </div>
       </md-dialog>
     `
+  }
+
+  // A new link, e.g. after the first one expired. The API refuses users
+  // with a higher role than the own one.
+  _canWelcome(user) {
+    if (!this.canwelcome || !user?.email || user.name === this.ownName) {
+      return false
+    }
+    const ownUser = this.data.find(el => el.name === this.ownName)
+    return !ownUser || user.role <= ownUser.role
+  }
+
+  _handleWelcomeClick(username) {
+    fireEvent(this, 'user:welcome', username)
+    this.dialogContent = ''
+  }
+
+  // Not for the own user, whom the API refuses to merge away.
+  _canMerge(user) {
+    return (
+      this.canmerge &&
+      !!user &&
+      user.name !== this.ownName &&
+      mergeTargets(this.data, user, this.ismulti).length > 0
+    )
+  }
+
+  _handleMergeClick(username) {
+    this.showMergeDialog(username, '')
+  }
+
+  // Also used to confirm a merge again after signing in through a provider.
+  showMergeDialog(source, target) {
+    const [user] = this.data.filter(el => el.name === source)
+    if (!this._canMerge(user)) {
+      return
+    }
+    const targets = mergeTargets(this.data, user, this.ismulti)
+    this._mergeTarget = targets.some(t => t.name === target) ? target : ''
+    this.dialogContent = this._mergeUserDialog(source)
+  }
+
+  _mergeUserDialog(username) {
+    const [user] = this.data.filter(el => el.name === username)
+    const targets = mergeTargets(this.data, user, this.ismulti)
+    return html`
+      <md-dialog
+        open
+        @cancel="${e => e.preventDefault()}"
+        @closed="${this._handleDialogClosed}"
+      >
+        <span slot="headline"
+          >${this._('Merge into…')} &ndash; ${username}</span
+        >
+        <div slot="content">
+          <p>
+            <md-filled-select
+              label="${this._('Username: ').replace(':', '')}"
+              style="width: 100%;"
+              positioning="fixed"
+              .value="${this._mergeTarget}"
+              @change="${e => {
+                this._mergeTarget = e.target.value
+                this.dialogContent = this._mergeUserDialog(username)
+              }}"
+            >
+              ${targets.map(
+                target => html`
+                  <md-select-option value="${target.name}">
+                    <div slot="headline">${target.name}</div>
+                    ${target.full_name
+                      ? html`<div slot="supporting-text">
+                          ${target.full_name}
+                        </div>`
+                      : ''}
+                  </md-select-option>
+                `
+              )}
+            </md-filled-select>
+          </p>
+          <p>
+            ${this._(
+              'User "%s" will be deleted. Their linked sign-in methods, access tokens and edit history move to the selected user, who keeps their own calendar link if they have one.',
+              username
+            )}
+          </p>
+          <p>${this._('This action cannot be undone.')}</p>
+        </div>
+        <div slot="actions">
+          <md-text-button
+            @click="${() => {
+              this.dialogContent = ''
+            }}"
+          >
+            ${this._('Cancel')}
+          </md-text-button>
+          <md-filled-button
+            ?disabled="${!this._mergeTarget}"
+            @click="${() => this._handleMerge(username)}"
+          >
+            ${this._('Merge')}
+          </md-filled-button>
+        </div>
+      </md-dialog>
+    `
+  }
+
+  _handleMerge(source) {
+    fireEvent(this, 'user:merge', {source, target: this._mergeTarget})
+    this.dialogContent = ''
   }
 
   _deleteUserDialog(username) {
@@ -986,7 +1154,22 @@ export class GrampsjsUsers extends GrampsjsTableBase {
       const existingUser = this.data
         .map(user => user.name)
         .includes(form.data.name)
-      fireEvent(this, existingUser ? 'user:updated' : 'user:added', form.data)
+      // the API would create the user, but nobody could sign in as them
+      if (
+        !existingUser &&
+        form.welcome &&
+        (!form.data.email || !form.isEmailValid())
+      ) {
+        fireEvent(this, 'grampsjs:error', {
+          message: this._('Invalid E-mail address'),
+        })
+        return
+      }
+      fireEvent(
+        this,
+        existingUser ? 'user:updated' : 'user:added',
+        existingUser ? form.data : {...form.data, welcome: form.welcome}
+      )
       this.dialogContent = ''
     }
   }
