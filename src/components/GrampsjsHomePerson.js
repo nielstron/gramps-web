@@ -2,7 +2,7 @@ import {LitElement, css, html} from 'lit'
 
 import '@material/web/button/text-button'
 import '@material/web/iconbutton/icon-button.js'
-import {mdiPencil} from '@mdi/js'
+import {mdiAccountArrowLeft, mdiPencil} from '@mdi/js'
 
 import {sharedStyles, iconButtonColorStyles} from '../SharedStyles.js'
 import './GrampsjsIcon.js'
@@ -19,6 +19,11 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
       css`
         h3 {
           margin-bottom: 15px;
+        }
+        .note {
+          margin: -8px 0 8px;
+          color: var(--grampsjs-text-secondary-color);
+          font-size: 14px;
         }
 
         /* the row is as wide as its text, so the edit button follows the
@@ -59,8 +64,8 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     return html`
-      <h3>${this._('Home Person')}</h3>
-
+      <h3>${this._('View as')}</h3>
+      ${this._renderLinkNote()}
       ${this.homePersonGrampsId && !this.homePersonMissing
         ? html`
             <div class="content">
@@ -77,7 +82,7 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
               </grampsjs-search-result-list>
               <md-icon-button
                 id="btn-edit-home-person"
-                aria-label="${this._('Set _Home Person')}"
+                aria-label="${this._('Choose who to view as')}"
                 @click="${this._handleEditClick}"
               >
                 <grampsjs-icon
@@ -90,12 +95,12 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
               <grampsjs-tooltip
                 for="btn-edit-home-person"
                 .appState="${this.appState}"
-                >${this._('Set _Home Person')}</grampsjs-tooltip
+                >${this._('Choose who to view as')}</grampsjs-tooltip
               >
             </div>
           `
         : html` <md-text-button trailing-icon @click="${this._handleEditClick}">
-            ${this._('Set _Home Person')}
+            ${this._('Choose who to view as')}
             <svg viewBox="0 0 24 24" slot="icon">
               <path d="${mdiPencil}" />
             </svg>
@@ -110,6 +115,32 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
         hideButton
       ></grampsjs-form-select-object>
     `
+  }
+
+  // The person the account is linked to, whom "view as" defaults to
+  get _linkedGrampsId() {
+    return this.appState?.linkedPerson?.gramps_id || ''
+  }
+
+  _renderLinkNote() {
+    const linked = this._linkedGrampsId
+    if (!linked) return ''
+    if (linked === this.homePersonGrampsId) {
+      return html`<p class="note">${this._('This is you.')}</p>`
+    }
+    return html`<p class="note">
+      <md-text-button @click="${this._handleBackToLinked}">
+        ${this._('View as yourself')}
+        <svg viewBox="0 0 24 24" slot="icon">
+          <path d="${mdiAccountArrowLeft}" />
+        </svg>
+      </md-text-button>
+    </p>`
+  }
+
+  // Removes the own choice, so "view as" is the linked person again
+  async _handleBackToLinked() {
+    await this.appState.updateUserSettings({homePerson: null})
   }
 
   _handleEditClick(e) {

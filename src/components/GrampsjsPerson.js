@@ -458,7 +458,13 @@ export class GrampsjsPerson extends GrampsjsObject {
     }
     return html`
       <dl>
-        <dt>${this._('Relationship to home person')}</dt>
+        <dt>
+          ${this.appState?.settings?.homePerson &&
+          this.appState.settings.homePerson ===
+            this.appState?.linkedPerson?.gramps_id
+            ? this._('Relationship to you')
+            : this._('Relationship to the person you view as')}
+        </dt>
         <dd>
           <grampsjs-person-relationship
             person1="${this.homePersonDetails.handle}"

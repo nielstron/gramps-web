@@ -587,7 +587,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       <md-icon-button
         @click=${this._backToHomePerson}
         ?disabled=${this.grampsId === this.settings.homePerson}
-        aria-label="${this._('Home Person')}"
+        aria-label="${this._('Back to the person you view as')}"
         id="button-home"
         ><grampsjs-icon
           path="${mdiHomeAccount}"
@@ -595,7 +595,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         ></grampsjs-icon
       ></md-icon-button>
       <grampsjs-tooltip for="button-home" .appState="${this.appState}"
-        >${this._('Home Person')}</grampsjs-tooltip
+        >${this._('Back to the person you view as')}</grampsjs-tooltip
       >
       <md-icon-button
         @click=${this._prevPerson}
@@ -929,7 +929,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     return html`
       <div class="with-margin">
         <p>
-          ${this._('No Home Person set.')}
+          ${this._('Nobody is chosen to view the tree as.')}
           <a href="${appUrl('/')}">${this._('Home')}</a>
         </p>
         ${hasPeople ? this._renderHomePersonPicker() : ''}
@@ -948,7 +948,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           path="${mdiPencil}"
           color="currentColor"
         ></grampsjs-icon>
-        ${this._('Set _Home Person')}
+        ${this._('Choose who to view as')}
       </md-filled-tonal-button>
       <grampsjs-form-select-object
         @select-object:changed="${this._handleHomePerson}"

@@ -715,5 +715,13 @@
   "Send welcome e-mail": "Send welcome e-mail",
   "Welcome e-mail sent": "Welcome e-mail sent",
   "All users": "All users",
-  "This note is also attached to other objects. Your changes will show there too.": "This note is also attached to other objects. Your changes will show there too."
+  "This note is also attached to other objects. Your changes will show there too.": "This note is also attached to other objects. Your changes will show there too.",
+  "View as": "View as",
+  "Choose who to view as": "Choose who to view as",
+  "This is you.": "This is you.",
+  "View as yourself": "View as yourself",
+  "Back to the person you view as": "Back to the person you view as",
+  "Nobody is chosen to view the tree as.": "Nobody is chosen to view the tree as.",
+  "Relationship to you": "Relationship to you",
+  "Relationship to the person you view as": "Relationship to the person you view as"
 }
