@@ -194,6 +194,8 @@ class GrampsjsFormRegister extends GrampsjsAppStateMixin(LitElement) {
           label="${this._('Password')}"
           @input="${this._handlePasswordInput}"
           type="password"
+          minlength="12"
+          supporting-text="${this._('At least 12 characters')}"
         ></md-outlined-text-field>
         <md-outlined-text-field
           required

@@ -547,6 +547,8 @@ export class GrampsjsViewSettingsUser extends GrampsjsView {
           id="new-pw"
           label="${this._('New password')}"
           type="password"
+          minlength="12"
+          supporting-text="${this._('At least 12 characters')}"
         ></md-filled-text-field>
       </p>
       <p>

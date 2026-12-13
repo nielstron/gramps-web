@@ -158,6 +158,8 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
             id="password"
             label="${this._('Password')}"
             type="password"
+            minlength="12"
+            supporting-text="${this._('At least 12 characters')}"
           ></md-outlined-text-field>
           <md-outlined-text-field
             @input="${this._handlePasswordInput}"
