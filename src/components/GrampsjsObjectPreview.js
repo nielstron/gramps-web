@@ -99,6 +99,8 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
         box-shadow: 0 8px 24px var(--grampsjs-body-font-color-10),
           0 2px 8px var(--grampsjs-body-font-color-10);
         box-sizing: border-box;
+        /* stays laid out while hidden: never wider than a phone screen */
+        max-width: calc(100vw - 16px);
         visibility: hidden;
         opacity: 0;
         transition: opacity 0.15s ease, visibility 0.15s ease;

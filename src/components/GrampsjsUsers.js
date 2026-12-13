@@ -81,14 +81,20 @@ export class GrampsjsUsers extends GrampsjsTableBase {
         .user-actions {
           white-space: nowrap;
         }
+        /* wide tables scroll on their own instead of widening the page,
+           which on phones also pushed dialogs off the screen */
+        .table-scroll {
+          overflow-x: auto;
+          max-width: 100%;
+        }
         .invite-fields {
           display: grid;
           gap: 20px;
-          min-width: 260px;
         }
         .invite-fields md-filled-text-field,
         .invite-fields md-filled-select {
           width: 100%;
+          min-width: 0;
         }
         .invite-link {
           display: flex;
@@ -169,80 +175,82 @@ export class GrampsjsUsers extends GrampsjsTableBase {
     const filtered = this._filteredData
     return html`
       ${this._renderButtons()} ${this._renderFilterBar()}
-      <table>
-        <thead>
-          <tr>
-            <th>${this._('Username: ').replace(':', '')}</th>
-            <th>${this._('Full Name')}</th>
-            <th>${this._('E-mail')}</th>
-            <th>${this._('Role')}</th>
-            <th>${this._('Account Source')}</th>
-            <th></th>
-          </tr>
-        </thead>
-        ${filtered.map(
-          (obj, index) => html`
+      <div class="table-scroll">
+        <table>
+          <thead>
             <tr>
-              <td>${obj.name}</td>
-              <td>${obj.full_name}</td>
-              <td>${obj.email}</td>
-              <td>${this._(userRoles[obj.role])}</td>
-              <td>${obj.account_source || this._('Password')}</td>
-              <td class="user-actions">
-                <md-icon-button
-                  aria-label="${this._('Send password reset')}"
-                  id="button-reset-${index}"
-                  ?disabled="${!obj.email || this.busy}"
-                  @click="${() =>
-                    fireEvent(this, 'user:reset-password', obj.name)}"
-                >
-                  <grampsjs-icon
-                    path="${mdiLockReset}"
-                    height="20"
-                    width="20"
-                    color="var(--mdc-theme-secondary)"
-                  ></grampsjs-icon>
-                </md-icon-button>
-                <grampsjs-tooltip for="button-reset-${index}">
-                  ${this._('Send password reset')}
-                </grampsjs-tooltip>
-                <md-icon-button
-                  class="edit"
-                  aria-label="${this._('Edit user')}"
-                  @click="${e => this._handleEditClick(e, obj.name)}"
-                  id="button-edit-${index}"
-                >
-                  <grampsjs-icon
-                    path="${mdiPencil}"
-                    height="20"
-                    width="20"
-                    color="var(--mdc-theme-secondary)"
-                  ></grampsjs-icon>
-                </md-icon-button>
-                <grampsjs-tooltip for="button-edit-${index}">
-                  ${this._('Edit user')}
-                </grampsjs-tooltip>
-                <md-icon-button
-                  class="error"
-                  aria-label="${this._('Delete user')}"
-                  @click="${e => this._handleDeleteClick(e, obj.name)}"
-                  id="button-del-${index}"
-                >
-                  <grampsjs-icon
-                    path="${mdiDeleteForever}"
-                    height="20"
-                    width="20"
-                    color="var(--grampsjs-alert-error-font-color)"
-                  ></grampsjs-icon>
-                </md-icon-button>
-                <grampsjs-tooltip for="button-del-${index}">
-                  ${this._('Delete user')}
-                </grampsjs-tooltip>
-              </td>
+              <th>${this._('Username: ').replace(':', '')}</th>
+              <th>${this._('Full Name')}</th>
+              <th>${this._('E-mail')}</th>
+              <th>${this._('Role')}</th>
+              <th>${this._('Account Source')}</th>
+              <th></th>
             </tr>
-          `
-        )}
-      </table>
+          </thead>
+          ${filtered.map(
+            (obj, index) => html`
+              <tr>
+                <td>${obj.name}</td>
+                <td>${obj.full_name}</td>
+                <td>${obj.email}</td>
+                <td>${this._(userRoles[obj.role])}</td>
+                <td>${obj.account_source || this._('Password')}</td>
+                <td class="user-actions">
+                  <md-icon-button
+                    aria-label="${this._('Send password reset')}"
+                    id="button-reset-${index}"
+                    ?disabled="${!obj.email || this.busy}"
+                    @click="${() =>
+                      fireEvent(this, 'user:reset-password', obj.name)}"
+                  >
+                    <grampsjs-icon
+                      path="${mdiLockReset}"
+                      height="20"
+                      width="20"
+                      color="var(--mdc-theme-secondary)"
+                    ></grampsjs-icon>
+                  </md-icon-button>
+                  <grampsjs-tooltip for="button-reset-${index}">
+                    ${this._('Send password reset')}
+                  </grampsjs-tooltip>
+                  <md-icon-button
+                    class="edit"
+                    aria-label="${this._('Edit user')}"
+                    @click="${e => this._handleEditClick(e, obj.name)}"
+                    id="button-edit-${index}"
+                  >
+                    <grampsjs-icon
+                      path="${mdiPencil}"
+                      height="20"
+                      width="20"
+                      color="var(--mdc-theme-secondary)"
+                    ></grampsjs-icon>
+                  </md-icon-button>
+                  <grampsjs-tooltip for="button-edit-${index}">
+                    ${this._('Edit user')}
+                  </grampsjs-tooltip>
+                  <md-icon-button
+                    class="error"
+                    aria-label="${this._('Delete user')}"
+                    @click="${e => this._handleDeleteClick(e, obj.name)}"
+                    id="button-del-${index}"
+                  >
+                    <grampsjs-icon
+                      path="${mdiDeleteForever}"
+                      height="20"
+                      width="20"
+                      color="var(--grampsjs-alert-error-font-color)"
+                    ></grampsjs-icon>
+                  </md-icon-button>
+                  <grampsjs-tooltip for="button-del-${index}">
+                    ${this._('Delete user')}
+                  </grampsjs-tooltip>
+                </td>
+              </tr>
+            `
+          )}
+        </table>
+      </div>
       ${this._renderInvitations()} ${this._renderInviteLinks()}
       ${this.dialogContent === 'invite'
         ? this._addUserDialog()
@@ -310,104 +318,108 @@ export class GrampsjsUsers extends GrampsjsTableBase {
   _renderInvitations() {
     if (!this.invitations.length) return ''
     return html` <h3>${this._('Pending invitations')}</h3>
-      <table>
-        <tr>
-          <th>${this._('E-mail')}</th>
-          <th>${this._('Role')}</th>
-          <th>${this._('Status')}</th>
-          <th></th>
-        </tr>
-        ${this.invitations.map(
-          (invitation, index) => html`
-            <tr>
-              <td>${invitation.email}</td>
-              <td>${this._(userRoles[invitation.role])}</td>
-              <td>
-                ${new Date(invitation.expires_at) <= new Date()
-                  ? this._('Expired')
-                  : this._('Awaiting acceptance')}
-              </td>
-              <td class="user-actions">
-                <md-icon-button
-                  aria-label="${this._('Resend invitation')}"
-                  id="resend-invite-${index}"
-                  ?disabled="${this.busy}"
-                  @click="${() =>
-                    fireEvent(this, 'user:resend-invitation', invitation.id)}"
-                >
-                  <grampsjs-icon
-                    path="${mdiEmailArrowRight}"
-                    height="20"
-                    width="20"
-                    color="var(--mdc-theme-secondary)"
-                  ></grampsjs-icon>
-                </md-icon-button>
-                <grampsjs-tooltip for="resend-invite-${index}"
-                  >${this._('Resend invitation')}</grampsjs-tooltip
-                >
-                <md-icon-button
-                  aria-label="${this._('Revoke invitation')}"
-                  id="revoke-invite-${index}"
-                  ?disabled="${this.busy}"
-                  @click="${() =>
-                    fireEvent(this, 'user:revoke-invitation', invitation.id)}"
-                >
-                  <grampsjs-icon
-                    path="${mdiDeleteForever}"
-                    height="20"
-                    width="20"
-                    color="var(--grampsjs-alert-error-font-color)"
-                  ></grampsjs-icon>
-                </md-icon-button>
-                <grampsjs-tooltip for="revoke-invite-${index}"
-                  >${this._('Revoke invitation')}</grampsjs-tooltip
-                >
-              </td>
-            </tr>
-          `
-        )}
-      </table>`
+      <div class="table-scroll">
+        <table>
+          <tr>
+            <th>${this._('E-mail')}</th>
+            <th>${this._('Role')}</th>
+            <th>${this._('Status')}</th>
+            <th></th>
+          </tr>
+          ${this.invitations.map(
+            (invitation, index) => html`
+              <tr>
+                <td>${invitation.email}</td>
+                <td>${this._(userRoles[invitation.role])}</td>
+                <td>
+                  ${new Date(invitation.expires_at) <= new Date()
+                    ? this._('Expired')
+                    : this._('Awaiting acceptance')}
+                </td>
+                <td class="user-actions">
+                  <md-icon-button
+                    aria-label="${this._('Resend invitation')}"
+                    id="resend-invite-${index}"
+                    ?disabled="${this.busy}"
+                    @click="${() =>
+                      fireEvent(this, 'user:resend-invitation', invitation.id)}"
+                  >
+                    <grampsjs-icon
+                      path="${mdiEmailArrowRight}"
+                      height="20"
+                      width="20"
+                      color="var(--mdc-theme-secondary)"
+                    ></grampsjs-icon>
+                  </md-icon-button>
+                  <grampsjs-tooltip for="resend-invite-${index}"
+                    >${this._('Resend invitation')}</grampsjs-tooltip
+                  >
+                  <md-icon-button
+                    aria-label="${this._('Revoke invitation')}"
+                    id="revoke-invite-${index}"
+                    ?disabled="${this.busy}"
+                    @click="${() =>
+                      fireEvent(this, 'user:revoke-invitation', invitation.id)}"
+                  >
+                    <grampsjs-icon
+                      path="${mdiDeleteForever}"
+                      height="20"
+                      width="20"
+                      color="var(--grampsjs-alert-error-font-color)"
+                    ></grampsjs-icon>
+                  </md-icon-button>
+                  <grampsjs-tooltip for="revoke-invite-${index}"
+                    >${this._('Revoke invitation')}</grampsjs-tooltip
+                  >
+                </td>
+              </tr>
+            `
+          )}
+        </table>
+      </div>`
   }
 
   _renderInviteLinks() {
     if (!this.inviteLinks.length) return ''
     return html` <h3>${this._('Invitation links')}</h3>
-      <table>
-        <tr>
-          <th>${this._('Role')}</th>
-          <th>${this._('Joined')}</th>
-          <th>${this._('Status')}</th>
-          <th></th>
-        </tr>
-        ${this.inviteLinks.map(
-          (link, index) => html`
-            <tr>
-              <td>${this._(userRoles[link.role])}</td>
-              <td>${link.uses} / ${link.max_uses}</td>
-              <td>${this._inviteLinkStatus(link)}</td>
-              <td class="user-actions">
-                <md-icon-button
-                  aria-label="${this._('Revoke link')}"
-                  id="revoke-link-${index}"
-                  ?disabled="${this.busy}"
-                  @click="${() =>
-                    fireEvent(this, 'user:revoke-invite-link', link.id)}"
-                >
-                  <grampsjs-icon
-                    path="${mdiLinkOff}"
-                    height="20"
-                    width="20"
-                    color="var(--grampsjs-alert-error-font-color)"
-                  ></grampsjs-icon>
-                </md-icon-button>
-                <grampsjs-tooltip for="revoke-link-${index}"
-                  >${this._('Revoke link')}</grampsjs-tooltip
-                >
-              </td>
-            </tr>
-          `
-        )}
-      </table>`
+      <div class="table-scroll">
+        <table>
+          <tr>
+            <th>${this._('Role')}</th>
+            <th>${this._('Joined')}</th>
+            <th>${this._('Status')}</th>
+            <th></th>
+          </tr>
+          ${this.inviteLinks.map(
+            (link, index) => html`
+              <tr>
+                <td>${this._(userRoles[link.role])}</td>
+                <td>${link.uses} / ${link.max_uses}</td>
+                <td>${this._inviteLinkStatus(link)}</td>
+                <td class="user-actions">
+                  <md-icon-button
+                    aria-label="${this._('Revoke link')}"
+                    id="revoke-link-${index}"
+                    ?disabled="${this.busy}"
+                    @click="${() =>
+                      fireEvent(this, 'user:revoke-invite-link', link.id)}"
+                  >
+                    <grampsjs-icon
+                      path="${mdiLinkOff}"
+                      height="20"
+                      width="20"
+                      color="var(--grampsjs-alert-error-font-color)"
+                    ></grampsjs-icon>
+                  </md-icon-button>
+                  <grampsjs-tooltip for="revoke-link-${index}"
+                    >${this._('Revoke link')}</grampsjs-tooltip
+                  >
+                </td>
+              </tr>
+            `
+          )}
+        </table>
+      </div>`
   }
 
   _inviteLinkStatus(link) {
@@ -525,6 +537,15 @@ export class GrampsjsUsers extends GrampsjsTableBase {
     this.dialogContent = 'invite'
   }
 
+  // A dialog can close without its buttons, e.g. through the Android back
+  // gesture. Forget it then, or opening the same dialog again would not render
+  // anything new and nothing would appear.
+  _handleDialogClosed(e) {
+    if (e.target !== e.currentTarget) return
+    this.dialogContent = ''
+    this.createdInviteLink = null
+  }
+
   _openDialog() {
     const dialog = this.shadowRoot.querySelector('md-dialog')
     if (dialog !== null) {
@@ -548,7 +569,11 @@ export class GrampsjsUsers extends GrampsjsTableBase {
 
   _importUsersDialog() {
     return html`
-      <md-dialog open @cancel="${e => e.preventDefault()}">
+      <md-dialog
+        open
+        @cancel="${e => e.preventDefault()}"
+        @closed="${this._handleDialogClosed}"
+      >
         <span slot="headline">${this._('Import user accounts')}</span>
         <div slot="content">
           <grampsjs-form-upload
@@ -621,7 +646,11 @@ export class GrampsjsUsers extends GrampsjsTableBase {
   _editUserDialog(username) {
     const [user] = this.data.filter(el => el.name === username)
     return html`
-      <md-dialog open @cancel="${e => e.preventDefault()}">
+      <md-dialog
+        open
+        @cancel="${e => e.preventDefault()}"
+        @closed="${this._handleDialogClosed}"
+      >
         <span slot="headline">${this._('Edit user')} &ndash; ${username}</span>
         <div slot="content">
           <grampsjs-form-user
@@ -648,7 +677,11 @@ export class GrampsjsUsers extends GrampsjsTableBase {
 
   _deleteUserDialog(username) {
     return html`
-      <md-dialog open @cancel="${e => e.preventDefault()}">
+      <md-dialog
+        open
+        @cancel="${e => e.preventDefault()}"
+        @closed="${this._handleDialogClosed}"
+      >
         <div slot="content">
           <div>
             ${this._('Do you really want to delete user "%s"?', username)}
@@ -673,7 +706,11 @@ export class GrampsjsUsers extends GrampsjsTableBase {
 
   _addUserDialog() {
     return html`
-      <md-dialog open @cancel="${e => e.preventDefault()}">
+      <md-dialog
+        open
+        @cancel="${e => e.preventDefault()}"
+        @closed="${this._handleDialogClosed}"
+      >
         <span slot="headline"
           >${this._(this._manualUser ? 'Add a new user' : 'Invite user')}</span
         >
@@ -754,6 +791,8 @@ export class GrampsjsUsers extends GrampsjsTableBase {
                     id="user-password"
                     type="password"
                     required
+                    minlength="12"
+                    supporting-text="${this._('At least 12 characters')}"
                     label="${this._('Password: ').replace(':', '')}"
                     autocomplete="new-password"
                     ?disabled="${this.busy}"
@@ -790,7 +829,11 @@ export class GrampsjsUsers extends GrampsjsTableBase {
   _inviteLinkDialog() {
     const link = this.createdInviteLink
     return html`
-      <md-dialog open @cancel="${e => e.preventDefault()}">
+      <md-dialog
+        open
+        @cancel="${e => e.preventDefault()}"
+        @closed="${this._handleDialogClosed}"
+      >
         <span slot="headline">${this._('Create invite link')}</span>
         <div slot="content">
           ${link
