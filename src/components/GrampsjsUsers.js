@@ -25,6 +25,7 @@ import {
 import {GrampsjsTableBase} from './GrampsjsTableBase.js'
 import {userRoles} from './GrampsjsFormUser.js'
 import {fireEvent} from '../util.js'
+import {toIntlLocale} from '../locale.js'
 
 import './GrampsjsTooltip.js'
 import './GrampsjsShareUrl.js'
@@ -426,10 +427,15 @@ export class GrampsjsUsers extends GrampsjsTableBase {
     const expires = new Date(link.expires_at)
     if (expires <= new Date()) return this._('Expired')
     if (link.uses >= link.max_uses) return this._('Used up')
-    return this._(
-      'Valid until %s',
-      expires.toLocaleDateString(this.appState?.i18n?.lang)
-    )
+    // Gramps languages are like "en_GB", which Intl rejects with an error
+    // that stopped the whole user management from rendering
+    let locale
+    try {
+      locale = toIntlLocale(this.appState?.i18n?.lang)
+    } catch {
+      locale = undefined
+    }
+    return this._('Valid until %s', expires.toLocaleDateString(locale))
   }
 
   _clearFilters() {
