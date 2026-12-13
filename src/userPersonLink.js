@@ -55,3 +55,31 @@ export async function fetchLinkedPerson(appState) {
   const people = await fetchLinkedPeople(appState, [handle], LINKED_PERSON_KEYS)
   return people[handle] ?? null
 }
+
+// A search query for the people a user's full name may belong to: any of its
+// words, so people recorded without a middle name are found too. The search
+// ranks people matching more of the words first.
+export function nameMatchQuery(fullName) {
+  const words = (fullName || '')
+    .split(/[\s,]+/)
+    .map(word => word.replace(/[^\p{L}\p{N}'-]/gu, ''))
+    .filter(word => word.length > 1 && word.toUpperCase() !== 'OR')
+  return words.join(' OR ')
+}
+
+// The people whose names best match a user's full name, as search results
+// for the person picker's "Suggested" list
+export async function fetchNameSuggestions(appState, fullName, limit = 5) {
+  const query = nameMatchQuery(fullName)
+  if (!query) {
+    return []
+  }
+  const lang = appState.i18n?.lang || 'en'
+  const res = await appState.apiGet(
+    `/api/search/?locale=${lang}&summary=1&page=1&pagesize=${limit}&type=person&query=${encodeURIComponent(
+      query
+    )}`,
+    {background: true}
+  )
+  return Array.isArray(res?.data) ? res.data : []
+}

@@ -11,6 +11,7 @@ import {sharedStyles} from '../SharedStyles.js'
 import './GrampsjsFormString.js'
 import './GrampsjsFormSelectObjectList.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {fetchNameSuggestions} from '../userPersonLink.js'
 
 export const userRoles = {
   '-2': 'unconfirmed',
@@ -56,6 +57,7 @@ class GrampsjsFormUser extends GrampsjsAppStateMixin(LitElement) {
       isFormValid: {type: Boolean},
       newUser: {type: Boolean},
       personLink: {type: Boolean},
+      _personSuggestions: {state: true},
       canwelcome: {type: Boolean},
     }
   }
@@ -67,6 +69,8 @@ class GrampsjsFormUser extends GrampsjsAppStateMixin(LitElement) {
     this.isFormValid = false
     this.newUser = false
     this.personLink = false
+    this._personSuggestions = []
+    this._suggestionsFor = null
     this.canwelcome = false
   }
 
@@ -174,11 +178,37 @@ class GrampsjsFormUser extends GrampsjsAppStateMixin(LitElement) {
         objectType="person"
         fixedMenuPosition
         .objectsInitial="${handle ? [{object_type: 'person', handle}] : []}"
+        .suggestedObjects="${handle ? [] : this._personSuggestions}"
         .appState="${this.appState}"
         @select-object:changed="${this._handlePersonChange}"
         @object-list:changed="${this._handlePersonChange}"
       ></grampsjs-form-select-object-list>
     `
+  }
+
+  updated(changed) {
+    super.updated?.(changed)
+    if (changed.has('data') || changed.has('personLink')) {
+      this._loadPersonSuggestions()
+    }
+  }
+
+  // People whose names match the user's full name, suggested in the picker
+  // while the account isn't linked to anyone
+  async _loadPersonSuggestions() {
+    const fullName = (this.data?.full_name || '').trim()
+    if (!this.personLink || this.data?.person_handle || !fullName) {
+      return
+    }
+    if (fullName === this._suggestionsFor) {
+      return
+    }
+    this._suggestionsFor = fullName
+    const suggestions = await fetchNameSuggestions(this.appState, fullName)
+    // the name may have changed meanwhile
+    if (fullName === this._suggestionsFor) {
+      this._personSuggestions = suggestions
+    }
   }
 
   _handlePersonChange(e) {

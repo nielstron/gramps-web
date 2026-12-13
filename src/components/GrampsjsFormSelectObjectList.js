@@ -25,6 +25,7 @@ class GrampsjsFormSelectObjectList extends GrampsjsAppStateMixin(LitElement) {
       notDeletable: {type: Boolean},
       fixedMenuPosition: {type: Boolean},
       allowNew: {type: Boolean},
+      suggestedObjects: {type: Array},
     }
   }
 
@@ -37,6 +38,7 @@ class GrampsjsFormSelectObjectList extends GrampsjsAppStateMixin(LitElement) {
     this.notDeletable = false
     this.fixedMenuPosition = false
     this.allowNew = false
+    this.suggestedObjects = []
   }
 
   render() {
@@ -60,6 +62,7 @@ class GrampsjsFormSelectObjectList extends GrampsjsAppStateMixin(LitElement) {
           label="${this.label}"
           ?multiple="${this.multiple}"
           ?allowNew="${this.allowNew}"
+          .suggestedObjects="${this.suggestedObjects}"
         ></grampsjs-form-select-object>
       </p>
     `
