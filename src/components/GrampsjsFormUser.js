@@ -180,8 +180,7 @@ class GrampsjsFormUser extends GrampsjsAppStateMixin(LitElement) {
         .objectsInitial="${handle ? [{object_type: 'person', handle}] : []}"
         .suggestedObjects="${handle ? [] : this._personSuggestions}"
         .appState="${this.appState}"
-        @select-object:changed="${this._handlePersonChange}"
-        @object-list:changed="${this._handlePersonChange}"
+        @formdata:changed="${this._handlePersonChange}"
       ></grampsjs-form-select-object-list>
     `
   }
@@ -211,11 +210,14 @@ class GrampsjsFormUser extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  // The object list reports the handles of its people whenever they change:
+  // when the picker selects someone, when the person is removed, and when the
+  // linked person is loaded. The picker's own events don't leave the list.
   _handlePersonChange(e) {
     e.stopPropagation()
-    const [obj] = e.detail.objects
-    const handle = obj?.handle ?? obj?.object?.handle ?? null
-    this.data = {...this.data, person_handle: handle}
+    const [handle] = e.detail.data ?? []
+    if ((handle || null) === (this.data?.person_handle || null)) return
+    this.data = {...this.data, person_handle: handle || null}
   }
 
   reset() {

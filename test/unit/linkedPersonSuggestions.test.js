@@ -65,3 +65,41 @@ describe('user form person link', () => {
     expect(el.shadowRoot.querySelector('#person').suggestedObjects).toEqual([])
   })
 })
+
+describe('user form person link selection', () => {
+  async function setup(data) {
+    const el = document.createElement('grampsjs-form-user')
+    el.appState = {
+      apiGet: vi.fn(async () => ({data: []})),
+      i18n: {strings: {}, lang: 'en'},
+      settings: {},
+    }
+    el.personLink = true
+    el.data = data
+    document.body.appendChild(el)
+    await el.updateComplete
+    const list = el.shadowRoot.querySelector('#person')
+    await list.updateComplete
+    return {el, list}
+  }
+
+  it('takes the person chosen in the picker', async () => {
+    const {el, list} = await setup({name: 'anna', full_name: 'Anna Weber'})
+    const select = list.shadowRoot.querySelector('grampsjs-form-select-object')
+    select.dispatchEvent(
+      new CustomEvent('select-object:changed', {
+        bubbles: true,
+        composed: true,
+        detail: {objects: [{object_type: 'person', handle: 'h1', object: {}}]},
+      })
+    )
+    await vi.waitFor(() => expect(el.data.person_handle).toBe('h1'))
+  })
+
+  it('unlinks when the person is removed', async () => {
+    const {el, list} = await setup({name: 'anna', person_handle: 'h1'})
+    const objList = list.shadowRoot.querySelector('grampsjs-form-object-list')
+    objList.objects = []
+    await vi.waitFor(() => expect(el.data.person_handle).toBe(null))
+  })
+})
