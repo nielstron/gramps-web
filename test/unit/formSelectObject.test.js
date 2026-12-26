@@ -97,3 +97,26 @@ describe('object picker labels', () => {
     expect(objectPickerButtonLabel[objectType]).toBe(label)
   })
 })
+
+describe('creating an object from a selector', () => {
+  it.each(['place', 'source', 'media'])(
+    'offers only the picker, which creates a new %s itself',
+    async objectType => {
+      const selector = document.createElement('grampsjs-form-select-object')
+      selector.appState = {
+        i18n: {lang: 'en', strings: {}},
+        permissions: {canAdd: true, canEdit: true},
+      }
+      selector.objectType = objectType
+      selector.allowNew = true
+      document.body.append(selector)
+      await selector.updateComplete
+
+      const buttons = selector.renderRoot.querySelectorAll(
+        '.buttons md-outlined-button'
+      )
+      expect(buttons).toHaveLength(1)
+      selector.remove()
+    }
+  )
+})

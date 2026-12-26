@@ -13,6 +13,7 @@ import {fireEvent, makeHandle, objectTypeToEndpoint} from '../util.js'
 import './GrampsjsObjectPickerDialog.js'
 import './GrampsjsIcon.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {pickerObjectTypes} from '../objectPicker.js'
 
 // labels for button
 export const objectPickerButtonLabel = {
@@ -105,7 +106,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
           ${this.label ||
           this._(objectPickerButtonLabel[this.objectType] || 'Add or link')}
         </md-outlined-button>
-        ${this._canCreate()
+        ${this._showsCreateButton()
           ? html`
               <md-outlined-button
                 ?disabled="${this.disabled}"
@@ -187,6 +188,16 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
       this.objectType in newBtnLabel &&
       !!permissions.canAdd &&
       (this.objectType !== 'media' || !!permissions.canEdit)
+    )
+  }
+
+  // The picker opened by "Add or link" has a "New" action of its own for the
+  // object types it can create, so a separate create button next to it would
+  // only repeat that action.
+  _showsCreateButton() {
+    return (
+      this._canCreate() &&
+      !pickerObjectTypes(this.objectType).includes(this.objectType)
     )
   }
 
