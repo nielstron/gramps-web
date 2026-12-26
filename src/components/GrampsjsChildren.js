@@ -1,5 +1,6 @@
 import {css, html} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
+import {guard} from 'lit/directives/guard.js'
 
 import {fireEvent} from '../util.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
@@ -122,6 +123,10 @@ export class GrampsjsChildren extends GrampsjsEditableList {
     }
   }
 
+  // Lit sets an object bound to a property again whenever the list renders,
+  // for example after a person is created in the picker. The guard keeps the
+  // family the dialog starts with from replacing the form's data, with the
+  // child and relationships chosen so far.
   _handleShare() {
     this.dialogContent = html`
       <grampsjs-form-family-childref
@@ -129,7 +134,9 @@ export class GrampsjsChildren extends GrampsjsEditableList {
         @object:save="${this._handleChildRefSave}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
-        .data=${{familyHandle: this.familyHandle}}
+        .data=${guard([this.familyHandle], () => ({
+          familyHandle: this.familyHandle,
+        }))}
         .families=${[{handle: this.familyHandle, label: this.familyLabel}]}
         objType="${this.objType}"
         dialogTitle=${this._('Add or link person')}

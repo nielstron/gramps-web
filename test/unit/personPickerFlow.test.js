@@ -146,6 +146,23 @@ describe('unified person picker flow', () => {
     }
   )
 
+  it('keeps the chosen child and relationships when the child list renders again', () => {
+    const children = new GrampsjsChildren()
+    children.appState = appState
+    children.familyHandle = 'F2'
+    children._handleShare()
+    const container = document.createElement('div')
+    render(children.dialogContent, container)
+    const form = container.querySelector('grampsjs-form-family-childref')
+    const chosen = {familyHandle: 'F2', ref: 'C9', frel: 'Birth', mrel: 'Birth'}
+    form.data = chosen
+
+    // e.g. after the picker created the child and the family was reloaded
+    render(children.dialogContent, container)
+
+    expect(form.data).toEqual(chosen)
+  })
+
   it('shows one add-or-link action for each empty family parent', () => {
     const family = new GrampsjsFamily()
     family.appState = appState
