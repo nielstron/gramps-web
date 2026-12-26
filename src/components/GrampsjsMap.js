@@ -12,6 +12,7 @@ import './GrampsjsMapOverlay.js'
 import './GrampsjsMapLayerSwitcher.js'
 import './GrampsjsIcon.js'
 import {fireEvent} from '../util.js'
+import {appUrl} from '../appUrl.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
@@ -23,8 +24,12 @@ const THEME_DARK = 'dark'
 // with a JavaScript MIME type. Many servers send .mjs files as
 // application/octet-stream, so the worker is served as a .js file. The file
 // name stays the same across MapLibre releases, so the version parameter keeps
-// browsers from using a cached worker from an older release.
-const MAPLIBRE_WORKER_URL = `/maplibre-gl-worker.js?v=${maplibregl.getVersion()}`
+// browsers from using a cached worker from an older release. The URL includes
+// the base directory so the worker also loads when Gramps Web is served below
+// a subpath (BASE_DIR), where the precached file lives.
+const MAPLIBRE_WORKER_URL = appUrl(
+  `/maplibre-gl-worker.js?v=${maplibregl.getVersion()}`
+)
 maplibregl.setWorkerUrl(MAPLIBRE_WORKER_URL)
 
 const defaultConfig = {
