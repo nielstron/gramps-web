@@ -16,6 +16,21 @@ const connectionColor = relation =>
   }[relation] || '#7b1fa2')
 
 class ConnectionPathChart extends RelationshipChart {
+  // The links follow the polylines routed by Graphviz, not the right-angled
+  // trunks and branches of the relationship chart, so they are drawn as they
+  // are.
+  drawnLinks(layout) {
+    return layout.links
+  }
+
+  // A link runs between its ends along the inner points of its route, which
+  // move with its start.
+  linkPath([start, end], {points}) {
+    const [dx, dy] = [start[0] - points[0][0], start[1] - points[0][1]]
+    const inner = points.slice(1, -1).map(([x, y]) => [x + dx, y + dy])
+    return `M${[start, ...inner, end].map(point => point.join(',')).join('L')}`
+  }
+
   linkEnds({source, target, points}) {
     return [
       source.kind === 'family' ? [source.x, source.y] : points[0],
@@ -25,20 +40,17 @@ class ConnectionPathChart extends RelationshipChart {
     ]
   }
 
+  // A family is a point where the links of its parents and children meet,
+  // not the gap between the cards of two partners, so its marker is centred
+  // on the point and has no line between partners.
   drawExtras(nodes, options) {
     super.drawExtras(nodes, options)
     const markers = nodes
       .filter(node => node.kind === 'family')
       .select('.family-marker')
-    const [x, y] = familyMarkerPosition(this.boxSize.boxHeight)
+    const [x, y] = familyMarkerPosition
     markers.attr('transform', `translate(${-x},${-y})`)
-    markers
-      .filter(node => node.family.type !== 'Married')
-      .append('circle')
-      .attr('cx', x)
-      .attr('cy', y)
-      .attr('r', 2)
-      .attr('fill', options.palette.familyMarker)
+    markers.selectAll('.partner-line').remove()
   }
 
   styleLinks(links, palette) {

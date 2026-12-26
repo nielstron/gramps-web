@@ -66,6 +66,38 @@ describe('connection graph generations and family structure', () => {
     expect(result.nodes.filter(n => n.kind === 'family')).toHaveLength(1)
     expect(result.links.filter(l => l.kind !== 'connection')).toHaveLength(4)
   })
+  it('draws every link of a layout with family context along its route', async () => {
+    const chart = new GrampsjsPathConnectionChart()
+    chart.appState = {i18n: {lang: 'en', strings: {}}}
+    chart.data = ['a', 'b', 'father', 'mother'].map(person)
+    chart._graph = new FamilyGraph(chart.data)
+    chart.steps = [
+      {
+        from_handle: 'a',
+        to_handle: 'b',
+        relation: 'sibling',
+        family_handle: 'family',
+      },
+    ]
+    chart.contextFamilies = [family]
+    await chart._requestLayout('a')
+    chart._chart.update(chart._layout, {
+      getImageUrl: () => '',
+      nameDisplayFormat: 'Surname, Given',
+      locale: 'en',
+      duration: 0,
+      bboxWidth: 800,
+      bboxHeight: 600,
+      fit: true,
+    })
+    const paths = [...chart._chart.node.querySelectorAll('path.link')]
+    expect(paths).toHaveLength(chart._layout.links.length)
+    for (const path of paths) {
+      expect(path.getAttribute('d')).toMatch(
+        /^M-?[\d.]+,-?[\d.]+(L-?[\d.]+,-?[\d.]+)+$/
+      )
+    }
+  })
   it('keeps one person node when the connection passes through multiple marriages', async () => {
     const other = {
       ...family,
